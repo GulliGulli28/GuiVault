@@ -27,6 +27,7 @@ pub mod invitations;
 pub mod items;
 pub mod lookups;
 pub mod passkeys;
+pub mod readers;
 pub mod rules;
 pub mod sends;
 pub mod site_icons;
@@ -120,6 +121,10 @@ pub fn router(state: AppState) -> Router {
             axum::routing::put(groups::put).delete(groups::delete),
         )
         .route("/vaults/{id}/rules", get(rules::list))
+        .route("/vaults/{id}/readers", get(readers::list))
+        .route("/vaults/{id}/items/{item_id}/readers", axum::routing::put(readers::put))
+        .route("/vaults/{id}/item-keys/missing", get(readers::missing))
+        .route("/vaults/{id}/item-keys", post(readers::add))
         .route("/vaults/{id}/items/{item_id}/rules", axum::routing::put(rules::put))
         .route("/vaults/{id}/items", get(items::list))
         .route("/vaults/{id}/import", post(items::import))

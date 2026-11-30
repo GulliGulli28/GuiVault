@@ -91,6 +91,9 @@ Accès d'urgence : même format 2 sous le contexte
 item      = seal(vault_key, JSON, "guivault/v1/item\0" ‖ vault_id ‖ "\0" ‖ item_id ‖ "\0" ‖ item_type)
 nom       = seal(vault_key, nom UTF-8, "guivault/v1/item\0" ‖ vault_id ‖ "\0" ‖ "\0" ‖ "vault-name")
 groupe    = seal(vault_key, nom UTF-8, "guivault/v1/item\0" ‖ vault_id ‖ "\0" ‖ group_id ‖ "\0" ‖ "vault-group")
+restreint = seal(item_key, JSON, "guivault/v1/item\0" ‖ vault_id ‖ "\0" ‖ item_id ‖ "\0" ‖ item_type)
+item_key  = 0x02 ‖ sender_pk(32) ‖ seal(k, item_key, "guivault/v2/item-key\0" ‖ vault_id ‖ "\0" ‖ item_id)
+            k = HKDF-SHA256(X25519(sender, destinataire), "guivault/v2/item-key" ‖ sender_pk ‖ recipient_pk)
 ```
 
 Le JSON d'un item : `{ "kind": <item_type>, <entité>: { "id": <item_id>, … } }`,
@@ -99,6 +102,14 @@ où l'entité porte le nom du type (`login`, `note`, `card`, `identity`,
 pour `api-key` et `connection` pour `sql-connection`. Champs de chaque type :
 [`ITEMS.md`](ITEMS.md) ; un lecteur doit conserver ce qu'il ne connaît pas.
 Un item dont `kind` ou `id` ne correspond pas à sa ligne est à rejeter.
+
+Un item à **lecture restreinte** (`docs/DROITS.md`) a le même format et la
+même AAD, scellé sous sa clé propre (`item_key`) au lieu de la clé du
+vault ; ses versions précédentes aussi. Le serveur le sert avec
+`restricted: true` et, à ses lecteurs, l'enveloppe de cette clé
+(`item_key`, `wrap_item_key`). Une sauvegarde du serveur garde les tables
+`item_readers` (qui le lit) et `item_keys` (`vault_id`, `item_id`,
+`user_id`, `wrapped_key`) ; `gv recover` y reprend l'enveloppe du compte.
 
 ### Manifeste d'un vault
 

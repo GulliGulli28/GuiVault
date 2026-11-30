@@ -29,7 +29,9 @@ pub async fn list(
     Query(q): Query<SinceQuery>,
 ) -> ApiResult<Json<ItemsPage>> {
     db::vault_for_user(&state.db, user.id, vault_id).await?;
-    Ok(Json(db::items_page(&state.db, vault_id, q.since).await?))
+    let mut page = db::items_page(&state.db, vault_id, q.since).await?;
+    db::attach_item_keys(&state.db, vault_id, user.id, &mut page.items).await?;
+    Ok(Json(page))
 }
 
 pub async fn get(
@@ -45,7 +47,10 @@ pub async fn get(
             .fetch_optional(&state.db)
             .await?
             .ok_or_else(|| AppError::not_found("item"))?;
-    Ok(Json(row.into()))
+    let mut item = [Item::from(row)];
+    db::attach_item_keys(&state.db, vault_id, user.id, &mut item).await?;
+    let [item] = item;
+    Ok(Json(item))
 }
 
 /// Création ou mise à jour (l'id est choisi par le client : il fait partie de

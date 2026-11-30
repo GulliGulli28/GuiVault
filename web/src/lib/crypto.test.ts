@@ -61,6 +61,11 @@ describe("guivault-crypto interop", () => {
     expect(() => c.unwrapVaultKey(acc, v.wrap_vault_id, fromHex(v.emergency_key))).toThrow(c.CryptoError);
     expect(() => c.unwrapEmergencyKey(acc, v.wrap_vault_id, fromHex(v.wrapped_vault_key))).toThrow(c.CryptoError);
     expect(() => c.unwrapEmergencyKey(acc, v.wrap_vault_id, fromHex(v.wrapped_vault_key_v1))).toThrowError(/format/);
+    // Clé d'élément (lecture restreinte) : liée à son élément et à son contexte.
+    const itemKey = c.unwrapItemKey(acc, v.wrap_vault_id, v.item_key_item_id, fromHex(v.item_key));
+    expect(toHex(itemKey.key)).toBe(vectors.item.vault_key);
+    expect(() => c.unwrapItemKey(acc, v.wrap_vault_id, "00000000-0000-0000-0000-000000000000", fromHex(v.item_key))).toThrow(c.CryptoError);
+    expect(() => c.unwrapVaultKey(acc, v.wrap_vault_id, fromHex(v.item_key))).toThrow(c.CryptoError);
   }, 30_000);
 
   it("ouvre un lien de partage Rust, avec et sans mot de passe", async () => {
@@ -182,7 +187,7 @@ describe("guivault-crypto interop", () => {
       kdf: { password, salt: toHex(salt), params: kdf, stretched_key: toHex(master.stretchedKey), auth_key: toHex(master.authKey) },
       seal: { key: toHex(key), aad: "ctx-web", plaintext: "from the browser", blob: toHex(c.seal(key, utf8.encode("from the browser"), utf8.encode("ctx-web"))) },
       sealed_box: { private: toHex(recipient.privateKey), public: toHex(recipient.publicKey), fingerprint: c.fingerprint(recipient.publicKey), plaintext: "sealed by the browser", blob: toHex(c.sealFor(recipient.publicKey, utf8.encode("sealed by the browser"))) },
-      vault_envelope: { sender_public: toHex(sender.publicKey), recipient_private: toHex(recipient.privateKey), vault_id: vaultId, vault_key: toHex(vaultKey), blob: toHex(c.wrapVaultKey(sender, recipient.publicKey, vaultId, vaultKey)), emergency_blob: toHex(c.wrapEmergencyKey(sender, recipient.publicKey, vaultId, vaultKey)) },
+      vault_envelope: { sender_public: toHex(sender.publicKey), recipient_private: toHex(recipient.privateKey), vault_id: vaultId, vault_key: toHex(vaultKey), blob: toHex(c.wrapVaultKey(sender, recipient.publicKey, vaultId, vaultKey)), emergency_blob: toHex(c.wrapEmergencyKey(sender, recipient.publicKey, vaultId, vaultKey)), item_id: "cccccccc-dddd-4eee-8fff-000000000000", item_key_blob: toHex(c.wrapItemKey(sender, recipient.publicKey, vaultId, "cccccccc-dddd-4eee-8fff-000000000000", vaultKey)) },
       send: {
         secret: toHex(sendSecret), id: sendId, plaintext: "partagé depuis le navigateur",
         access_hash: toHex(c.sendAccessHash(c.sendKeys(sendSecret))),

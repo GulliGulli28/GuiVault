@@ -106,9 +106,28 @@ pub fn open_with(account: &gc::UnlockedAccount, cache: &Cache, seen: &HashMap<Uu
             if it.deleted {
                 continue;
             }
-            let payload = gc::open_item(&key, &vid, &it.id.to_string(), &it.item_type, &it.ciphertext)
-                .map_err(|e| e.to_string())
-                .and_then(|p| serde_json::from_slice::<Value>(&p).map_err(|e| e.to_string()));
+            // Lecture restreinte (`docs/DROITS.md`) : la clé propre de
+            // l'élément, si l'on en est lecteur ; sinon il n'est pas pour nous.
+            let item_key = match (it.restricted, &it.item_key) {
+                (false, _) => None,
+                (true, None) => continue,
+                (true, Some(wrapped)) => match gc::unwrap_item_key(account, &vid, &it.id.to_string(), wrapped) {
+                    Ok(k) => Some(k.key),
+                    Err(e) => {
+                        out.warnings.push(format!("item {} : clé illisible ({e})", it.id));
+                        continue;
+                    }
+                },
+            };
+            let payload = gc::open_item(
+                item_key.as_ref().unwrap_or(&key),
+                &vid,
+                &it.id.to_string(),
+                &it.item_type,
+                &it.ciphertext,
+            )
+            .map_err(|e| e.to_string())
+            .and_then(|p| serde_json::from_slice::<Value>(&p).map_err(|e| e.to_string()));
             match payload {
                 Ok(payload) if payload["kind"] == it.item_type.as_str() => {
                     let name = entity(&payload)

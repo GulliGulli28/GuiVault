@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { copiesFor, duplicateOf } from "../lib/duplicates";
 import type { PageContext } from "../App";
-import { errorMessage, supports } from "../lib/api";
+import { api, errorMessage, supports } from "../lib/api";
 import { autoTypeBridge } from "../lib/platform";
 import { performAutoType } from "./AutoType";
 import { filterEntities, indexItems, SORT_LABELS, toEntities, withParent, type SortMode } from "../lib/entities";
@@ -15,7 +15,7 @@ import { setVaultColor, useVaultColors, VAULT_COLORS, vaultColor, vaultColorName
 import { pinnedEmailFor } from "../lib/pins";
 import { navigate } from "../lib/route";
 import { problemItem, problemText, type ManifestProblem } from "../lib/manifest";
-import { acceptIntegrity, changeItem, deleteItem, findVault, loadItems, moveItem, payloadEntity, payloadName, putPayload, RevisionConflict, type DecodedItem, type VaultView } from "../lib/session";
+import { acceptIntegrity, repairItemKeys, changeItem, deleteItem, findVault, loadItems, moveItem, payloadEntity, payloadName, putPayload, RevisionConflict, type DecodedItem, type VaultView } from "../lib/session";
 import { canManage, canWrite, KIND_LABELS, KIND_LABELS_PLURAL, ROLE_HINTS, ROLE_LABELS, type CustomIcon, type GuiVaultEntity, type ItemKind, type Payload } from "../lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useReprompt } from "./Reprompt";
@@ -210,7 +210,12 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
       putVaultItems(vaultRef.current.id, page.revision, page.items);
       // Les droits par élément d'un vault partagé (`docs/DROITS.md`).
       const v = vaultRef.current;
-      if (v.kind === "shared" && !v.emergency && supports("vaultRules") && !ctxRef.current.session.offline) setRights(await loadRights(v).catch(() => NO_RIGHTS));
+      if (v.kind === "shared" && !v.emergency && supports("vaultRules") && !ctxRef.current.session.offline) {
+        setRights(await loadRights(v).catch(() => NO_RIGHTS));
+        // Un admin pose les clés qui manquent aux lecteurs d'éléments
+        // restreints (nouvel admin, nouveau membre d'un groupe lecteur).
+        if (canManage(v.role)) void api.members(v.id).then((m) => repairItemKeys(ctxRef.current.session, v, m)).catch(() => undefined);
+      }
     } catch (e) {
       ctxRef.current.error(errorMessage(e));
     } finally {
@@ -844,7 +849,7 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
                           </div>
                           <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-[var(--c-text-muted)] max-md:justify-center max-md:text-[14px]">
                             {current.payload.kind === "login" && current.payload.login.uris[0]?.uri && <><a href={current.payload.login.uris[0].uri} target="_blank" rel="noopener noreferrer" className="max-w-[260px] truncate">{uriHost(current.payload.login.uris[0].uri)}</a><span>·</span></>}
-                            <span>{capitalize(KIND_LABELS[current.payload.kind])}</span>{(rights.rules.get(current.id)?.length ?? 0) > 0 && <><span>·</span><span className="tag" title={itemWritable ? t("Des règles changent qui peut modifier cet élément.") : t("Les droits de cet élément ne vous permettent pas de le modifier.")}>{itemWritable ? t("droits particuliers") : t("lecture seule pour vous")}</span></>}
+                            <span>{capitalize(KIND_LABELS[current.payload.kind])}</span>{current.ok && current.restricted && <><span>·</span><span className="tag" title={t("Réservé à certains membres de ce vault, chiffré sous sa propre clé.")}>{t("lecture restreinte")}</span></>}{(rights.rules.get(current.id)?.length ?? 0) > 0 && <><span>·</span><span className="tag" title={itemWritable ? t("Des règles changent qui peut modifier cet élément.") : t("Les droits de cet élément ne vous permettent pas de le modifier.")}>{itemWritable ? t("droits particuliers") : t("lecture seule pour vous")}</span></>}
                             <span>·</span>
                             <span title={t("{0} · révision {1}", formatWhen(current.updatedAt), current.revision)}>{t("Modifié")} {formatAgo(current.updatedAt)}</span>
                           </p>
@@ -887,7 +892,9 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
                       </>)}
                     </>
                   ) : (
-                    <p className="callout callout-danger">{t("Impossible de déchiffrer cet élément :")} {current.error}{t(". Il a peut-être été chiffré avec une clé de vault antérieure, ou altéré.")}</p>
+                    current.restricted
+                      ? <p className="callout">{t("Élément à lecture restreinte : réservé à certains membres de ce vault. Un admin peut vous l'ouvrir (Droits…).")}</p>
+                      : <p className="callout callout-danger">{t("Impossible de déchiffrer cet élément :")} {current.error}{t(". Il a peut-être été chiffré avec une clé de vault antérieure, ou altéré.")}</p>
                   )}
                 </div>
               </div>
@@ -930,8 +937,9 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
       {help && <ShortcutsHelp onClose={closeHelp} />}
       {rightsOpen && current?.ok && (
         <RightsDialog
+          session={ctx.session}
           vault={vault}
-          itemId={current.id}
+          item={current}
           itemName={payloadName(current.payload)}
           rights={rights}
           onClose={closeRights}

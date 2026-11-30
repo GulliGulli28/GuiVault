@@ -333,6 +333,24 @@ pub async fn require_item_write(
     if role >= Role::Admin {
         return Ok(v);
     }
+    // Un élément à lecture restreinte : seuls ses lecteurs (ceux qui ont sa
+    // clé) peuvent le modifier.
+    let (locked,): (bool,) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM item_readers WHERE vault_id = $1 AND item_id = $2)
+            AND NOT EXISTS (SELECT 1 FROM item_keys WHERE vault_id = $1 AND item_id = $2 AND user_id = $3)",
+    )
+    .bind(vault_id)
+    .bind(item_id)
+    .bind(user_id)
+    .fetch_one(db)
+    .await?;
+    if locked {
+        return Err(AppError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "item_forbidden",
+            "élément à lecture restreinte : vous n'en êtes pas lecteur",
+        ));
+    }
     let own: Option<(bool,)> =
         sqlx::query_as("SELECT can_write FROM item_rules WHERE vault_id = $1 AND item_id = $2 AND user_id = $3")
             .bind(vault_id)
@@ -373,6 +391,83 @@ pub async fn require_item_write(
     Ok(v)
 }
 
+/// Marque les éléments restreints d'une liste et y pose l'enveloppe de leur
+/// clé pour `user_id` (`docs/DROITS.md`) ; les autres n'ont rien à ouvrir.
+pub async fn attach_item_keys<'e>(
+    db: impl PgExecutor<'e> + Copy,
+    vault_id: Uuid,
+    user_id: Uuid,
+    items: &mut [guivault_protocol::Item],
+) -> Result<(), AppError> {
+    let restricted: Vec<(Uuid,)> = sqlx::query_as("SELECT DISTINCT item_id FROM item_readers WHERE vault_id = $1")
+        .bind(vault_id)
+        .fetch_all(db)
+        .await?;
+    if restricted.is_empty() {
+        return Ok(());
+    }
+    let restricted: std::collections::HashSet<Uuid> = restricted.into_iter().map(|(i,)| i).collect();
+    let keys: Vec<(Uuid, Vec<u8>)> =
+        sqlx::query_as("SELECT item_id, wrapped_key FROM item_keys WHERE vault_id = $1 AND user_id = $2")
+            .bind(vault_id)
+            .bind(user_id)
+            .fetch_all(db)
+            .await?;
+    let mut keys: std::collections::HashMap<Uuid, Vec<u8>> = keys.into_iter().collect();
+    for it in items.iter_mut() {
+        if restricted.contains(&it.id) && !it.deleted {
+            it.restricted = true;
+            it.item_key = keys.remove(&it.id);
+        }
+    }
+    Ok(())
+}
+
+/// Les lecteurs effectifs de chaque élément restreint vivant d'un vault :
+/// admins et propriétaire, membres listés, membres des groupes listés.
+const EFFECTIVE_READERS: &str = "
+    WITH restricted AS (
+        SELECT DISTINCT r.item_id FROM item_readers r
+        JOIN items i ON i.vault_id = r.vault_id AND i.id = r.item_id AND i.deleted_at IS NULL
+        WHERE r.vault_id = $1
+    )
+    SELECT x.item_id, m.user_id FROM restricted x
+        JOIN vault_members m ON m.vault_id = $1 AND m.role IN ('admin', 'owner')
+    UNION
+    SELECT r.item_id, r.user_id FROM item_readers r JOIN restricted x ON x.item_id = r.item_id
+        WHERE r.vault_id = $1 AND r.user_id IS NOT NULL
+    UNION
+    SELECT r.item_id, g.user_id FROM item_readers r JOIN restricted x ON x.item_id = r.item_id
+        JOIN vault_group_members g ON g.vault_id = r.vault_id AND g.group_id = r.group_id
+        WHERE r.vault_id = $1";
+
+/// Les lecteurs effectifs qui n'ont pas encore l'enveloppe de la clé de
+/// l'élément (nouvel admin, nouveau membre d'un groupe lecteur).
+pub async fn missing_item_keys(conn: &mut PgConnection, vault_id: Uuid) -> Result<Vec<(Uuid, Uuid)>, AppError> {
+    Ok(sqlx::query_as(&format!(
+        "SELECT e.item_id, e.user_id FROM ({EFFECTIVE_READERS}) e
+         WHERE NOT EXISTS (SELECT 1 FROM item_keys k WHERE k.vault_id = $1 AND k.item_id = e.item_id AND k.user_id = e.user_id)
+         ORDER BY e.item_id, e.user_id"
+    ))
+    .bind(vault_id)
+    .fetch_all(&mut *conn)
+    .await?)
+}
+
+/// Retire les enveloppes de qui n'est plus lecteur effectif (sorti d'un
+/// groupe, plus admin) : il ne reçoit plus la clé. Il a pu la garder —
+/// « Renouveler la clé » re-chiffre l'élément.
+pub async fn prune_item_keys(conn: &mut PgConnection, vault_id: Uuid) -> Result<u64, AppError> {
+    Ok(sqlx::query(&format!(
+        "DELETE FROM item_keys k WHERE k.vault_id = $1
+           AND NOT EXISTS (SELECT 1 FROM ({EFFECTIVE_READERS}) e WHERE e.item_id = k.item_id AND e.user_id = k.user_id)"
+    ))
+    .bind(vault_id)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected())
+}
+
 #[derive(sqlx::FromRow)]
 pub struct ItemRow {
     pub id: Uuid,
@@ -388,6 +483,8 @@ pub struct ItemRow {
 impl From<ItemRow> for Item {
     fn from(r: ItemRow) -> Self {
         Item {
+            restricted: false,
+            item_key: None,
             id: r.id,
             vault_id: r.vault_id,
             item_type: r.item_type,

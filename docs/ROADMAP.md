@@ -255,11 +255,12 @@ paramètres ou formats anciens.
 - [x] **Copier un élément vers un autre vault** (menu ⋯ de la fiche, ou la
   multisélection) : id neuf, sans pièces jointes ni passkeys ; un
   identifiant copié seul est détaché de son compte.
-- [ ] **Droits par élément** dans un vault partagé : qu'un compte ou un
-  secret ne soit lisible que de certains membres. Aujourd'hui un vault est
-  l'unité de partage (une clé par vault) : il faudrait une clé par élément
-  restreint, enveloppée pour les seuls membres autorisés, et le dire au
-  manifeste — à concevoir côté client (règle n°1).
+- [x] **Droits par élément** dans un vault partagé (`docs/DROITS.md`) :
+  groupes du vault, droits d'écriture par membre ou groupe (appliqués par
+  le serveur), lecture restreinte (une clé par élément, enveloppée pour
+  ses seuls lecteurs). Admins et propriétaire gardent tout.
+- [ ] **Lecture restreinte et accès d'urgence** : envelopper aussi les
+  clés d'élément pour les contacts d'urgence du propriétaire.
 - [ ] **Comptes dans Guiterm** : passer `guivault-items` à une révision
   qui connaît `account` (sinon un avertissement par compte à chaque
   synchro), conserver `accountId` d'un hôte qu'il réécrit, proposer le

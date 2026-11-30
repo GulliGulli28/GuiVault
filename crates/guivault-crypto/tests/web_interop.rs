@@ -153,6 +153,20 @@ fn opens_browser_emergency_envelope() {
     assert_eq!(opened.key.as_bytes().as_slice(), h(&v["vault_key"]));
     assert_eq!(opened.sender.unwrap().as_bytes().as_slice(), h(&v["sender_public"]));
     assert!(unwrap_vault_key(&account, vault_id, &h(&v["emergency_blob"])).is_err());
+    // La clé d'un élément à lecture restreinte : liée à cet élément.
+    let item_id = v["item_id"].as_str().unwrap();
+    let item = unwrap_item_key(&account, vault_id, item_id, &h(&v["item_key_blob"])).unwrap();
+    assert_eq!(item.key.as_bytes().as_slice(), h(&v["vault_key"]));
+    assert!(
+        unwrap_item_key(
+            &account,
+            vault_id,
+            "00000000-0000-0000-0000-000000000000",
+            &h(&v["item_key_blob"])
+        )
+        .is_err()
+    );
+    assert!(unwrap_vault_key(&account, vault_id, &h(&v["item_key_blob"])).is_err());
 }
 
 #[test]

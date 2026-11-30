@@ -241,6 +241,13 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
     réécrite par `syncLinked` **à chaque écriture d'un compte** (page du
     vault, `vaultops.savePayload` de l'extension) ; `AccountCallout` montre
     une copie en retard.
+  - `lib/rights.ts` + `components/RightsDialog.tsx` — les droits par
+    élément (`docs/DROITS.md`) : groupes du vault (`VaultGroups.tsx`),
+    règles d'écriture (même règle que `db::require_item_write`), lecture
+    restreinte (`setItemReaders`, `repairItemKeys` dans `session.ts`).
+    **Toute écriture d'un item passe par `putPayload` / `sealingKey`** : un
+    élément restreint se scelle sous sa clé propre, jamais sous celle du
+    vault.
   - `lib/siteIcon.ts` — les icônes des sites (`Login.favicon`) : choisies
     et redessinées ici, demandées au site par l'app de bureau (pont
     `siteFetchBridge`, `app-tauri/src/site_fetch.rs`) ou le service worker

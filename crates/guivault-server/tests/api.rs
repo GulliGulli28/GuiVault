@@ -6227,3 +6227,226 @@ async fn item_rules_grant_and_deny_writes_member_over_group_and_grant_over_deny(
         StatusCode::OK
     );
 }
+
+// ─── Lecture restreinte ─────────────────────────────────────────────────────
+
+#[tokio::test]
+async fn restricted_items_open_only_for_their_readers_and_follow_groups() {
+    let Some(server) = TestServer::start(RegistrationMode::Open).await else {
+        return;
+    };
+    let alice = User::register(&server, "alice@t.io", "pw-alice").await;
+    let bob = User::register(&server, "bob@t.io", "pw-bob").await;
+    let carol = User::register(&server, "carol@t.io", "pw-carol").await;
+    let dave = User::register(&server, "dave@t.io", "pw-dave").await;
+    let (vault, key) = alice.create_vault("Infra").await;
+    add_member(&alice, &vault, &key, &bob, Role::Reader).await;
+    add_member(&alice, &vault, &key, &carol, Role::Writer).await;
+    add_member(&alice, &vault, &key, &dave, Role::Writer).await;
+    let (vid, item) = (vault.id, Uuid::new_v4());
+    status!(
+        alice.put_item(vid, &key, item, "note", "ldap v1", None).await,
+        StatusCode::CREATED
+    );
+    async fn current(u: &User, vault: Uuid, item: Uuid) -> Item {
+        let page: ItemsPage = u.get(&format!("/vaults/{vault}/items")).await;
+        page.items.into_iter().find(|i| i.id == item).unwrap()
+    }
+    let rev = current(&alice, vid, item).await.revision;
+    status!(
+        alice.put_item(vid, &key, item, "note", "ldap v2", Some(rev)).await,
+        StatusCode::OK
+    );
+    let versions: Vec<ItemVersion> = alice.get(&format!("/vaults/{vid}/items/{item}/versions")).await;
+    assert_eq!(versions.len(), 1);
+
+    let (s, i) = (vid.to_string(), item.to_string());
+    let restrict =
+        |readers: Vec<ItemReader>, item_key: Option<&gc::SymmetricKey>, to: Vec<&User>, with_versions: bool| {
+            let (s, i) = (s.clone(), i.clone());
+            let seal = |plain: &str| match item_key {
+                Some(k) => gc::seal_item(k, &s, &i, "note", plain.as_bytes()).unwrap(),
+                None => gc::seal_item(&key, &s, &i, "note", plain.as_bytes()).unwrap(),
+            };
+            let keys = to
+                .iter()
+                .map(|u| ItemKeyEnvelope {
+                    user_id: u.profile.id,
+                    wrapped_key: gc::wrap_item_key(
+                        &alice.account.keypair,
+                        &u.account.keypair.public,
+                        &s,
+                        &i,
+                        item_key.unwrap(),
+                    )
+                    .unwrap(),
+                })
+                .collect();
+            let versions = if with_versions {
+                versions
+                    .iter()
+                    .map(|v| ResealedVersion {
+                        revision: v.revision,
+                        ciphertext: seal("ldap v1"),
+                    })
+                    .collect()
+            } else {
+                vec![]
+            };
+            PutItemReadersRequest {
+                readers,
+                ciphertext: seal("ldap v2"),
+                keys,
+                versions,
+                base_revision: 0,
+                manifest: None,
+            }
+        };
+    let send = |mut req: PutItemReadersRequest, base: i64| {
+        req.base_revision = base;
+        alice
+            .req(reqwest::Method::PUT, &format!("/vaults/{vid}/items/{item}/readers"))
+            .json(&req)
+            .send()
+    };
+    let only = |u: &User| ItemReader {
+        user_id: Some(u.profile.id),
+        group_id: None,
+    };
+
+    // Restreindre à Bob : une enveloppe pour lui et la propriétaire, toutes
+    // les versions re-scellées — sinon refusé.
+    let k1 = gc::SymmetricKey::random();
+    let base = current(&alice, vid, item).await.revision;
+    let body = status!(
+        send(restrict(vec![only(&bob)], Some(&k1), vec![&alice, &bob], false), base)
+            .await
+            .unwrap(),
+        StatusCode::BAD_REQUEST
+    );
+    assert!(body.contains("incomplete_versions"), "{body}");
+    let body = status!(
+        send(restrict(vec![only(&bob)], Some(&k1), vec![&bob], true), base)
+            .await
+            .unwrap(),
+        StatusCode::BAD_REQUEST
+    );
+    assert!(body.contains("incomplete_keys"), "{body}");
+    status!(
+        send(restrict(vec![only(&bob)], Some(&k1), vec![&alice, &bob], true), base)
+            .await
+            .unwrap(),
+        StatusCode::OK
+    );
+
+    // Bob ouvre avec sa clé ; Carol voit un élément restreint sans clé, et
+    // ni la clé du vault ni rien d'autre ne l'ouvre ; elle ne peut pas le
+    // modifier, l'éditrice qu'elle est.
+    let it = current(&bob, vid, item).await;
+    assert!(it.restricted);
+    let k = gc::unwrap_item_key(&bob.account, &s, &i, it.item_key.as_ref().unwrap())
+        .unwrap()
+        .key;
+    assert_eq!(gc::open_item(&k, &s, &i, "note", &it.ciphertext).unwrap(), b"ldap v2");
+    let it = current(&carol, vid, item).await;
+    assert!(it.restricted && it.item_key.is_none());
+    assert!(gc::open_item(&key, &s, &i, "note", &it.ciphertext).is_err());
+    let body = status!(
+        carol
+            .put_item(vid, &key, item, "note", "écrasé", Some(it.revision))
+            .await,
+        StatusCode::FORBIDDEN
+    );
+    assert!(body.contains("item_forbidden"), "{body}");
+    let old: Vec<ItemVersion> = carol.get(&format!("/vaults/{vid}/items/{item}/versions")).await;
+    assert!(gc::open_item(&key, &s, &i, "note", &old[0].ciphertext).is_err());
+
+    // Un groupe lecteur : ses membres reçoivent la clé ; un membre ajouté
+    // ensuite l'attend, un admin la lui pose ; un membre sorti la perd.
+    let gid = Uuid::new_v4();
+    let group = |members: Vec<Uuid>| {
+        alice
+            .req(reqwest::Method::PUT, &format!("/vaults/{vid}/groups/{gid}"))
+            .json(&PutVaultGroupRequest {
+                name_enc: group_name(&key, vid, gid, "Annuaire"),
+                members,
+            })
+            .send()
+    };
+    status!(group(vec![dave.profile.id]).await.unwrap(), StatusCode::OK);
+    let k2 = gc::SymmetricKey::random();
+    let base = current(&alice, vid, item).await.revision;
+    status!(
+        send(
+            restrict(
+                vec![
+                    only(&bob),
+                    ItemReader {
+                        user_id: None,
+                        group_id: Some(gid)
+                    }
+                ],
+                Some(&k2),
+                vec![&alice, &bob, &dave],
+                true
+            ),
+            base
+        )
+        .await
+        .unwrap(),
+        StatusCode::OK
+    );
+    assert!(current(&dave, vid, item).await.item_key.is_some());
+    status!(
+        group(vec![dave.profile.id, carol.profile.id]).await.unwrap(),
+        StatusCode::OK
+    );
+    let missing: Vec<MissingItemKey> = alice.get(&format!("/vaults/{vid}/item-keys/missing")).await;
+    assert_eq!(missing.len(), 1);
+    assert_eq!((missing[0].item_id, missing[0].user_id), (item, carol.profile.id));
+    let add = |u: &User| AddItemKeysRequest {
+        keys: vec![ItemKeyAddition {
+            item_id: item,
+            user_id: u.profile.id,
+            wrapped_key: gc::wrap_item_key(&alice.account.keypair, &u.account.keypair.public, &s, &i, &k2).unwrap(),
+        }],
+    };
+    let body = status!(
+        alice
+            .req(reqwest::Method::POST, &format!("/vaults/{vid}/item-keys"))
+            .json(&add(&bob))
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::BAD_REQUEST
+    );
+    assert!(body.contains("unexpected_key"), "{body}");
+    status!(
+        alice
+            .req(reqwest::Method::POST, &format!("/vaults/{vid}/item-keys"))
+            .json(&add(&carol))
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::NO_CONTENT
+    );
+    let it = current(&carol, vid, item).await;
+    let k = gc::unwrap_item_key(&carol.account, &s, &i, it.item_key.as_ref().unwrap())
+        .unwrap()
+        .key;
+    assert_eq!(gc::open_item(&k, &s, &i, "note", &it.ciphertext).unwrap(), b"ldap v2");
+    status!(group(vec![dave.profile.id]).await.unwrap(), StatusCode::OK);
+    assert!(current(&carol, vid, item).await.item_key.is_none());
+
+    // Rendu à tous : re-scellé sous la clé du vault, plus d'enveloppes.
+    let base = current(&alice, vid, item).await.revision;
+    status!(
+        send(restrict(vec![], None, vec![], true), base).await.unwrap(),
+        StatusCode::OK
+    );
+    let it = current(&carol, vid, item).await;
+    assert!(!it.restricted);
+    assert_eq!(gc::open_item(&key, &s, &i, "note", &it.ciphertext).unwrap(), b"ldap v2");
+    let readers: Vec<ItemReaders> = bob.get(&format!("/vaults/{vid}/readers")).await;
+    assert!(readers.is_empty());
+}

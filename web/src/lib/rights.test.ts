@@ -3,6 +3,7 @@ import { canWriteItem, NO_RIGHTS, type VaultRights } from "./rights";
 
 describe("droits d'écriture par élément (même règle que le serveur)", () => {
   const rights: VaultRights = {
+    readers: new Map(),
     groups: [{ id: "g1", name: "Rédaction", members: ["bob", "carol"] }, { id: "g2", name: "Lecture", members: ["bob"] }],
     rules: new Map([
       ["doc", [{ group_id: "g1", can_write: true }, { user_id: "carol", can_write: false }]],

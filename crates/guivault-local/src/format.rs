@@ -182,6 +182,8 @@ pub(crate) struct StoredItem {
 impl StoredItem {
     pub fn to_proto(&self, vault_id: Uuid) -> Item {
         Item {
+            restricted: false,
+            item_key: None,
             id: self.id,
             vault_id,
             item_type: self.item_type.clone(),

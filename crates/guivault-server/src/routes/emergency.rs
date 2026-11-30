@@ -622,7 +622,11 @@ pub async fn items(
         .await?
         .ok_or_else(|| AppError::not_found("vault"))?;
     // Avec le manifeste : le contact vérifie ce qu'on lui remet comme un membre.
-    Ok(Json(db::items_page(&state.db, vault_id, None).await?))
+    // Les éléments à lecture restreinte restent fermés au contact
+    // (`docs/DROITS.md`) : marqués, sans enveloppe.
+    let mut page = db::items_page(&state.db, vault_id, None).await?;
+    db::attach_item_keys(&state.db, vault_id, Uuid::nil(), &mut page.items).await?;
+    Ok(Json(page))
 }
 
 /// Un morceau d'une pièce jointe d'un vault confié (lecture seule, comme ses

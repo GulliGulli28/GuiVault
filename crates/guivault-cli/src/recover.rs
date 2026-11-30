@@ -286,6 +286,8 @@ pub fn from_local(dir: &Path, password: &str) -> Result<Recovered> {
             .items
             .into_iter()
             .map(|i| Item {
+                restricted: false,
+                item_key: None,
                 id: i.id,
                 vault_id: v.id,
                 item_type: i.item_type,
@@ -426,6 +428,8 @@ pub fn from_backup(file: &Path, email: &str, password: &str) -> Result<Recovered
     let mut members: HashMap<Uuid, Vec<u8>> = HashMap::new();
     let mut items: HashMap<Uuid, Vec<Item>> = HashMap::new();
     let mut chunks: HashMap<(Uuid, Uuid, u32), Vec<u8>> = HashMap::new();
+    let mut restricted: std::collections::HashSet<(Uuid, Uuid)> = std::collections::HashSet::new();
+    let mut item_keys: HashMap<(Uuid, Uuid), Vec<u8>> = HashMap::new();
     let mut ended = false;
     for (n, line) in reader.lines().enumerate() {
         let line = line.with_context(|| format!("{} : fichier tronqué ou altéré", file.display()))?;
@@ -444,7 +448,7 @@ pub fn from_backup(file: &Path, email: &str, password: &str) -> Result<Recovered
         }
         let wanted = matches!(
             table,
-            "users" | "vaults" | "vault_members" | "items" | "attachment_chunks"
+            "users" | "vaults" | "vault_members" | "item_readers" | "item_keys" | "items" | "attachment_chunks"
         );
         if !wanted {
             continue;
@@ -477,11 +481,31 @@ pub fn from_backup(file: &Path, email: &str, password: &str) -> Result<Recovered
                     members.insert(uuid_of(&row, "vault_id")?, bytea(&row["wrapped_vault_key"])?);
                 }
             }
+            // Lecture restreinte (`docs/DROITS.md`) : sauvegardés avant les
+            // items (`backup::TABLES`), l'élément restreint et l'enveloppe de
+            // sa clé pour ce compte.
+            "item_readers" => {
+                restricted.insert((uuid_of(&row, "vault_id")?, uuid_of(&row, "item_id")?));
+            }
+            "item_keys" => {
+                if user
+                    .as_ref()
+                    .is_some_and(|(id, _)| uuid_of(&row, "user_id").ok() == Some(*id))
+                {
+                    item_keys.insert(
+                        (uuid_of(&row, "vault_id")?, uuid_of(&row, "item_id")?),
+                        bytea(&row["wrapped_key"])?,
+                    );
+                }
+            }
             "items" => {
                 let vault_id = uuid_of(&row, "vault_id")?;
                 if members.contains_key(&vault_id) {
+                    let id = uuid_of(&row, "id")?;
                     items.entry(vault_id).or_default().push(Item {
-                        id: uuid_of(&row, "id")?,
+                        restricted: restricted.contains(&(vault_id, id)),
+                        item_key: item_keys.remove(&(vault_id, id)),
+                        id,
                         vault_id,
                         item_type: row["item_type"].as_str().unwrap_or_default().to_string(),
                         revision: int_of(&row, "revision")?,

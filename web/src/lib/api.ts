@@ -2,7 +2,7 @@
  * `core/src/guivault/client.rs` dans Guiterm. Une méthode par route ; les
  * blobs restent en base64, c'est `session.ts` qui chiffre et déchiffre. */
 import type { TwoFactorSite } from "./types";
-import type { AccountPasskey, AdminOverview, AdminUserInfo, AuditEntry, BackupsStatus, EmergencyGrant, EmergencyOverview, EmergencyVault, HealthResponse, ImportItemsRequest, Invitation, Item, ItemVersion, ItemsPage, KdfParams, ManifestWrite, LoginResponse, PasskeyLoginOptions, PasskeyRegistrationOptions, PreloginResponse, SecondFactorOptions, Role, SendContent, SendInfo, SendPassword, SendSummary, RegistrationInvite, ServerAttachment, ServerEvent, Session, SyncResponse, TokenPair, TotpChallenge, TrashedItem, UserLookupResponse, UserProfile, UserSettings, ItemRule, ItemRulesRow, Vault, VaultGroupRow, VaultManifest, VaultMember } from "./types";
+import type { AccountPasskey, AdminOverview, AdminUserInfo, AuditEntry, BackupsStatus, EmergencyGrant, EmergencyOverview, EmergencyVault, HealthResponse, ImportItemsRequest, Invitation, Item, ItemVersion, ItemsPage, KdfParams, ManifestWrite, LoginResponse, PasskeyLoginOptions, PasskeyRegistrationOptions, PreloginResponse, SecondFactorOptions, Role, SendContent, SendInfo, SendPassword, SendSummary, RegistrationInvite, ServerAttachment, ServerEvent, Session, SyncResponse, TokenPair, TotpChallenge, TrashedItem, UserLookupResponse, UserProfile, UserSettings, ItemReader, ItemReadersRow, ItemRule, ItemRulesRow, Vault, VaultGroupRow, VaultManifest, VaultMember } from "./types";
 import { t } from "./i18n";
 import { errorText } from "./errorText";
 
@@ -297,6 +297,11 @@ function httpTransport(conn: Connection) {
     deleteVaultGroup: (vault: string, id: string) => authed<void>("DELETE", `/vaults/${vault}/groups/${id}`),
     vaultRules: (vault: string) => authed<ItemRulesRow[]>("GET", `/vaults/${vault}/rules`),
     putItemRules: (vault: string, item: string, rules: ItemRule[]) => authed<ItemRulesRow>("PUT", `/vaults/${vault}/items/${item}/rules`, { rules }),
+    vaultReaders: (vault: string) => authed<ItemReadersRow[]>("GET", `/vaults/${vault}/readers`),
+    putItemReaders: (vault: string, item: string, req: { readers: ItemReader[]; ciphertext: string; keys: { user_id: string; wrapped_key: string }[]; versions: { revision: number; ciphertext: string }[]; base_revision: number; manifest?: ManifestWrite }) =>
+      authed<Item>("PUT", `/vaults/${vault}/items/${item}/readers`, req),
+    missingItemKeys: (vault: string) => authed<{ item_id: string; user_id: string }[]>("GET", `/vaults/${vault}/item-keys/missing`),
+    addItemKeys: (vault: string, keys: { item_id: string; user_id: string; wrapped_key: string }[]) => authed<void>("POST", `/vaults/${vault}/item-keys`, { keys }),
 
     // ── Invitations ──
     invite: (vault: string, req: { email: string; role: Role; wrapped_vault_key?: string }) => authed<Invitation>("POST", `/vaults/${vault}/invitations`, req),

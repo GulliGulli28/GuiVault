@@ -11,7 +11,7 @@ import { pinKdf, requireKdfNotDowngraded } from "./kdfPins";
 import { localAccount, localChangePassword, localCreate, localOpen, localTransport, type LocalHost } from "./localHost";
 import { fingerprintTrust, requirePinned } from "./pins";
 import { acceptRollback as acceptRollbackRevision, observeRevisions, type VaultRollback } from "./vaultRevisions";
-import { canWrite, type EmergencyGrant, type EmergencyOverview, type Invitation, type Item, type ItemsPage, type LoginResponse, type ManifestWrite, type Payload, type Role, type UserProfile, type Vault, type VaultManifest, type VaultMember } from "./types";
+import { canWrite, type EmergencyGrant, type EmergencyOverview, type Invitation, type Item, type ItemReader, type ItemsPage, type LoginResponse, type ManifestWrite, type Payload, type Role, type UserProfile, type Vault, type VaultManifest, type VaultMember } from "./types";
 import { itemDigest, manifestOf, nextManifest, openManifest, sealManifest, verifyManifest, type Manifest, type ManifestProblem } from "./manifest";
 import { acceptCounter, observeCounter, seenCounter } from "./manifestCounters";
 import { t } from "./i18n";
@@ -37,6 +37,9 @@ export interface VaultView {
   /** Vault remis par un accès d'urgence (lecture seule) : la désignation, et
    * qui l'a confié. Absent pour un vault dont on est membre. */
   emergency?: { grantId: string; grantor: string };
+  /** Le compte qui ouvre les clés des éléments à lecture restreinte
+   * (`docs/DROITS.md`) ; jamais gardé à plat (`persist.ts` le repose). */
+  account?: UnlockedAccount;
 }
 
 export interface SessionState {
@@ -82,8 +85,30 @@ export interface AccountBlobs {
  * liste. */
 /** `createdAt` : absent d'un cache rangé avant qu'on le garde (extension). */
 export type DecodedItem =
-  | { id: string; revision: number; updatedAt: string; createdAt?: string; ok: true; payload: Payload }
-  | { id: string; revision: number; updatedAt: string; createdAt?: string; ok: false; itemType: string; error: string };
+  | { id: string; revision: number; updatedAt: string; createdAt?: string; ok: true; payload: Payload; restricted?: boolean; itemKey?: string }
+  | { id: string; revision: number; updatedAt: string; createdAt?: string; ok: false; itemType: string; error: string; restricted?: boolean };
+
+// ─── Clés des éléments à lecture restreinte (`docs/DROITS.md`) ─────────────
+
+/** `vault/item` → la clé propre de l'élément, ou `null` : restreint, et on
+ * n'en est pas lecteur. Absent : scellé sous la clé du vault. Rempli par
+ * `decodeItem`, lu par chaque écriture — un élément restreint ne doit
+ * jamais être re-scellé sous la clé du vault, que tous ouvrent. */
+const itemKeys = new Map<string, Uint8Array | null>();
+
+/** Reposer la clé d'un élément lu ailleurs (le cache de l'extension). */
+export function rememberItemKey(vaultId: string, itemId: string, key: string | null | undefined, restricted: boolean) {
+  if (!restricted) itemKeys.delete(`${vaultId}/${itemId}`);
+  else itemKeys.set(`${vaultId}/${itemId}`, key ? unb64(key) : null);
+}
+
+/** La clé sous laquelle sceller cet élément. */
+export function sealingKey(vault: VaultView, itemId: string): Uint8Array {
+  const k = itemKeys.get(`${vault.id}/${itemId}`);
+  if (k === undefined) return vault.key;
+  if (k === null) throw new Error(t("Élément à lecture restreinte : vous n'en êtes pas lecteur."));
+  return k;
+}
 
 const b64 = toBase64;
 const unb64 = fromBase64;
@@ -200,6 +225,8 @@ export function wipe(state: SessionState) {
   state.vaults = [];
   state.emergencyVaults = [];
   offlineItems = null;
+  for (const k of itemKeys.values()) k?.fill(0);
+  itemKeys.clear();
 }
 
 /** Supprime le compte : la clé d'auth prouve le mot de passe maître (même
@@ -415,7 +442,7 @@ function decodeVault(state: SessionState, v: Vault): VaultView {
   } catch {
     name = v.kind === "personal" ? t("Personnel") : t("(nom illisible)");
   }
-  return { id: v.id, kind: v.kind, role: v.role, name, key, keyFrom: keyFromSender(state, sender), revision: v.revision, updatedAt: v.updated_at, travelSafe: !!v.travel_safe };
+  return { id: v.id, kind: v.kind, role: v.role, name, key, keyFrom: keyFromSender(state, sender), revision: v.revision, updatedAt: v.updated_at, travelSafe: !!v.travel_safe, account: state.account };
 }
 
 /** Recharge vaults et invitations depuis `/sync`. Un vault dont la clé ne
@@ -609,10 +636,32 @@ export function payloadEntity(p: Payload): Record<string, unknown> & { id: strin
   }
 }
 
-export function decodeItem(vault: VaultView, item: Item): DecodedItem {
+/** `cachedKey` : une version précédente, qui s'ouvre avec la clé déjà
+ * connue de l'élément ; la liste, elle, suit ce que dit le serveur (sans
+ * enveloppe, on n'est plus lecteur). */
+export function decodeItem(vault: VaultView, item: Item, cachedKey = false): DecodedItem {
   const base = { id: item.id, revision: item.revision, updatedAt: item.updated_at, createdAt: item.created_at };
+  const slot = `${vault.id}/${item.id}`;
+  let key = vault.key;
+  let extra: { restricted?: boolean; itemKey?: string } = {};
+  if (item.restricted) {
+    let own: Uint8Array | null = cachedKey ? itemKeys.get(slot) ?? null : null;
+    if (item.item_key && vault.account) {
+      try {
+        own = c.unwrapItemKey(vault.account, vault.id, item.id, unb64(item.item_key)).key;
+      } catch {
+        own = null;
+      }
+    }
+    itemKeys.set(slot, own);
+    if (!own) return { ...base, ok: false, itemType: item.item_type, error: t("Élément à lecture restreinte : vous n'en êtes pas lecteur."), restricted: true };
+    key = own;
+    extra = { restricted: true, itemKey: b64(own) };
+  } else if (!item.deleted) {
+    itemKeys.delete(slot);
+  }
   try {
-    const plain = c.openItem(vault.key, vault.id, item.id, item.item_type, unb64(item.ciphertext));
+    const plain = c.openItem(key, vault.id, item.id, item.item_type, unb64(item.ciphertext));
     const payload = JSON.parse(utf8.decode(plain)) as Payload;
     if (typeof payload !== "object" || payload === null || payload.kind !== item.item_type) {
       return { ...base, ok: false, itemType: item.item_type, error: t("contenu incohérent avec son type") };
@@ -620,7 +669,7 @@ export function decodeItem(vault: VaultView, item: Item): DecodedItem {
     if (payloadId(payload) !== item.id) {
       return { ...base, ok: false, itemType: item.item_type, error: t("contenu incohérent avec son identité") };
     }
-    return { ...base, ok: true, payload };
+    return { ...base, ok: true, payload, ...extra };
   } catch (e) {
     return { ...base, ok: false, itemType: item.item_type, error: e instanceof Error ? e.message : String(e) };
   }
@@ -847,7 +896,8 @@ export class RevisionConflict extends Error {
 export async function putPayload(vault: VaultView, payload: Payload, baseRevision?: number): Promise<Item> {
   const id = payloadId(payload);
   const plain = utf8.encode(JSON.stringify(payload));
-  const ciphertext = c.sealItem(vault.key, vault.id, id, payload.kind, plain);
+  // La clé propre d'un élément restreint, sinon celle du vault.
+  const ciphertext = c.sealItem(sealingKey(vault, id), vault.id, id, payload.kind, plain);
   try {
     return await withManifest(
       vault,
@@ -917,7 +967,9 @@ export async function deleteItem(vault: VaultView, id: string, opts: { moved?: b
 /** Déchiffre une version précédente (historique ou corbeille) — même clé et
  * même AAD que l'item : `decodeItem` s'y applique tel quel. */
 export function decodeVersion(vault: VaultView, v: { item_id: string; item_type: string; revision: number; ciphertext: string }, at: string): DecodedItem {
-  return decodeItem(vault, { id: v.item_id, vault_id: vault.id, item_type: v.item_type, revision: v.revision, ciphertext: v.ciphertext, deleted: false, created_at: at, updated_at: at });
+  // La version d'un élément restreint s'ouvre avec sa clé, déjà connue.
+  const restricted = itemKeys.has(`${vault.id}/${v.item_id}`);
+  return decodeItem(vault, { id: v.item_id, vault_id: vault.id, item_type: v.item_type, revision: v.revision, ciphertext: v.ciphertext, deleted: false, created_at: at, updated_at: at, restricted }, true);
 }
 
 /** Restaure une version : la renvoyer telle quelle. `baseRevision` : la
@@ -997,6 +1049,77 @@ export async function deleteGroup(vault: VaultView, id: string): Promise<void> {
   await api.deleteVaultGroup(vault.id, id);
 }
 
+// ─── Lecture restreinte (`docs/DROITS.md`, étape 3) ─────────────────────────
+
+/** Les lecteurs effectifs d'un élément restreint : admins et propriétaire,
+ * membres listés, membres des groupes listés (aucun si non restreint). */
+export function effectiveReaders(readers: ItemReader[], members: VaultMember[], groups: VaultGroupView[]): Set<string> {
+  if (!readers.length) return new Set();
+  const out = new Set(members.filter((m) => m.role === "admin" || m.role === "owner").map((m) => m.user_id));
+  for (const r of readers) {
+    if (r.user_id) out.add(r.user_id);
+    if (r.group_id) for (const u of groups.find((g) => g.id === r.group_id)?.members ?? []) out.add(u);
+  }
+  return out;
+}
+
+/** Restreindre la lecture d'un élément à `readers`, la changer, renouveler
+ * sa clé, ou la rendre à tous (`readers` vide). L'élément et **toutes** ses
+ * versions sont re-scellés sous une clé neuve (ou celle du vault), la clé
+ * enveloppée pour chaque lecteur effectif — dont l'empreinte doit être
+ * vérifiée, sinon le serveur pourrait glisser une clé à lui. Un seul envoi :
+ * le serveur change tout ensemble ou rien. */
+export async function setItemReaders(state: SessionState, vault: VaultView, item: DecodedItem & { ok: true }, readers: ItemReader[], members: VaultMember[], groups: VaultGroupView[]): Promise<void> {
+  const effective = effectiveReaders(readers, members, groups);
+  const recipients = [...effective].map((id) => {
+    const m = members.find((x) => x.user_id === id);
+    if (!m) throw new Error(t("Lecteur inconnu dans ce vault."));
+    if (m.user_id !== state.user.id) requirePinned(m.email, m.fingerprint);
+    return m;
+  });
+  const oldKey = sealingKey(vault, item.id);
+  const newKey = readers.length ? randomBytes(c.KEY_LEN) : vault.key;
+  const kind = item.payload.kind;
+  const ciphertext = c.sealItem(newKey, vault.id, item.id, kind, utf8.encode(JSON.stringify(item.payload)));
+  const versions = (await api.itemVersions(vault.id, item.id)).map((v) => ({
+    revision: v.revision,
+    ciphertext: b64(c.sealItem(newKey, vault.id, item.id, v.item_type, c.openItem(oldKey, vault.id, item.id, v.item_type, unb64(v.ciphertext)))),
+  }));
+  const keys = recipients.map((m) => ({
+    user_id: m.user_id,
+    wrapped_key: b64(c.wrapItemKey(state.account.keypair, publicKeyOf(m.email, m.public_key, m.fingerprint), vault.id, item.id, newKey)),
+  }));
+  try {
+    await withManifest(
+      vault,
+      (m) => { m.items[item.id] = itemDigest(ciphertext); },
+      (manifest) => api.putItemReaders(vault.id, item.id, { readers, ciphertext: b64(ciphertext), keys, versions, base_revision: item.revision, manifest }),
+    );
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "revision_mismatch") throw new RevisionConflict((e.extra.current as Item | null) ?? null);
+    throw e;
+  }
+  rememberItemKey(vault.id, item.id, readers.length ? b64(newKey) : null, readers.length > 0);
+}
+
+/** Les lecteurs qui attendent encore la clé d'un élément (nouvel admin,
+ * nouveau membre d'un groupe lecteur) : ce client la leur pose, pour les
+ * éléments qu'il a ouverts et les membres dont l'empreinte est vérifiée.
+ * Rend combien restent en attente. */
+export async function repairItemKeys(state: SessionState, vault: VaultView, members: VaultMember[]): Promise<number> {
+  const missing = await api.missingItemKeys(vault.id);
+  const keys: { item_id: string; user_id: string; wrapped_key: string }[] = [];
+  for (const m of missing) {
+    const key = itemKeys.get(`${vault.id}/${m.item_id}`);
+    const member = members.find((x) => x.user_id === m.user_id);
+    if (!key || !member) continue;
+    if (member.user_id !== state.user.id && fingerprintTrust(member.email, member.fingerprint).kind !== "pinned") continue;
+    keys.push({ item_id: m.item_id, user_id: m.user_id, wrapped_key: b64(c.wrapItemKey(state.account.keypair, publicKeyOf(member.email, member.public_key, member.fingerprint), vault.id, m.item_id, key)) });
+  }
+  if (keys.length) await api.addItemKeys(vault.id, keys);
+  return missing.length - keys.length;
+}
+
 /** Nouvelle clé : chaque item est re-chiffré, une enveloppe est scellée vers
  * chaque membre restant — dont l'empreinte doit être vérifiée, sinon le
  * serveur pourrait glisser une clé à lui dans la liste. */
@@ -1007,6 +1130,9 @@ export async function rotateVaultKey(state: SessionState, vault: VaultView, memb
   const groups = supports("vaultGroups") ? await loadGroups(vault) : undefined;
   const newKey = randomBytes(c.KEY_LEN);
   const sealed = page.items.map((it) => {
+    // Un élément à lecture restreinte n'est pas sous la clé du vault : il
+    // ne bouge pas (ses lecteurs gardent sa clé propre).
+    if (it.restricted) return { id: it.id, ciphertext: unb64(it.ciphertext) };
     const plain = c.openItem(vault.key, vault.id, it.id, it.item_type, unb64(it.ciphertext));
     return { id: it.id, ciphertext: c.sealItem(newKey, vault.id, it.id, it.item_type, plain) };
   });

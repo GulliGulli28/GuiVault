@@ -1156,6 +1156,85 @@ pub struct Item {
     pub deleted: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// Lecture restreinte (`docs/DROITS.md`) : le chiffré est scellé sous la
+    /// clé propre de l'élément, pas sous celle du vault.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restricted: bool,
+    /// Cette clé, enveloppée pour qui demande (`wrap_item_key`) ; absente :
+    /// il n'en est pas lecteur.
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "b64::option")]
+    pub item_key: Option<Vec<u8>>,
+}
+
+/// Un lecteur d'un élément à lecture restreinte : un membre **ou** un groupe.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemReader {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<Uuid>,
+}
+
+/// Les lecteurs listés d'un élément restreint (`GET /vaults/{id}/readers`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItemReaders {
+    pub item_id: Uuid,
+    pub readers: Vec<ItemReader>,
+}
+
+/// La clé d'un élément enveloppée pour un de ses lecteurs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItemKeyEnvelope {
+    pub user_id: Uuid,
+    #[serde(with = "b64")]
+    pub wrapped_key: Vec<u8>,
+}
+
+/// Une version précédente d'un élément, re-scellée.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResealedVersion {
+    pub revision: i64,
+    #[serde(with = "b64")]
+    pub ciphertext: Vec<u8>,
+}
+
+/// Restreindre la lecture d'un élément, la changer ou la rendre à tous
+/// (admins) : l'élément re-scellé (sous une clé neuve, ou celle du vault si
+/// `readers` est vide), **toutes** ses versions précédentes de même, et une
+/// enveloppe pour **chaque** lecteur effectif (admins, propriétaire, membres
+/// listés et membres des groupes listés) — aucune s'il n'est plus restreint.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PutItemReadersRequest {
+    pub readers: Vec<ItemReader>,
+    #[serde(with = "b64")]
+    pub ciphertext: Vec<u8>,
+    pub keys: Vec<ItemKeyEnvelope>,
+    pub versions: Vec<ResealedVersion>,
+    pub base_revision: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<ManifestWrite>,
+}
+
+/// Les enveloppes qui manquent à des lecteurs effectifs (nouvel admin,
+/// nouveau membre d'un groupe lecteur), ajoutées par un client qui a la clé.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AddItemKeysRequest {
+    pub keys: Vec<ItemKeyAddition>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItemKeyAddition {
+    pub item_id: Uuid,
+    pub user_id: Uuid,
+    #[serde(with = "b64")]
+    pub wrapped_key: Vec<u8>,
+}
+
+/// Un lecteur effectif d'un élément restreint qui n'a pas encore sa clé.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissingItemKey {
+    pub item_id: Uuid,
+    pub user_id: Uuid,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

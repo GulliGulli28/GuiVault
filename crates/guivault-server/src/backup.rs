@@ -51,6 +51,8 @@ pub const TABLES: &[&str] = &[
     "vault_groups",
     "vault_group_members",
     "item_rules",
+    "item_readers",
+    "item_keys",
     "items",
     "item_versions",
     "attachments",

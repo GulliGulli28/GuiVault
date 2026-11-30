@@ -127,6 +127,8 @@ pub async fn put(
             .execute(&mut *tx)
             .await?;
     }
+    // Sorti du groupe : plus lecteur des éléments qu'il ouvrait.
+    db::prune_item_keys(&mut tx, vault_id).await?;
     Audit::new(if exists { "group.update" } else { "group.create" })
         .actor(user.id)
         .vault(vault_id)
@@ -161,6 +163,7 @@ pub async fn delete(
     if res.rows_affected() == 0 {
         return Err(AppError::not_found("groupe"));
     }
+    db::prune_item_keys(&mut tx, vault_id).await?;
     Audit::new("group.delete")
         .actor(user.id)
         .vault(vault_id)

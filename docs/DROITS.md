@@ -73,8 +73,9 @@ un serveur compromis, ou la base volée, la contournerait (règle n°1).
 | `guivault-crypto` | Envelopper une clé d'élément (AAD propre), vecteurs d'interop avec le web. |
 | Web, extension | Groupes dans les réglages du vault ; panneau « Droits » sur la fiche (admins) ; ligne « Élément restreint » ; ouvrir un élément restreint avec sa clé ; boutons d'écriture masqués quand on ne peut pas. |
 | Rotation de clé du vault | Les clés d'élément ne changent pas ; retirer un membre du vault re-chiffre les éléments restreints qu'il lisait. |
-| Invitations | Rien pour les éléments restreints (liste explicite) ; un membre invité dans un groupe reçoit leurs clés. |
-| Accès d'urgence | Le contact voit ce que voit le propriétaire : les clés d'élément lui sont enveloppées comme la clé du vault. |
+| Invitations, rôles, groupes | Rien pour un nouveau membre (liste explicite). Un nouvel admin, un membre ajouté à un groupe lecteur attend sa clé : le client d'un admin la lui pose à l'ouverture du vault (`repairItemKeys`, empreinte vérifiée). Qui sort d'un groupe ou n'est plus admin perd son enveloppe (`prune_item_keys`) ; il a pu garder la clé : « Renouveler sa clé ». |
+| Accès d'urgence | Pas encore : les éléments restreints restent fermés au contact (marqués, sans enveloppe). |
+| Déplacer, copier vers un autre vault | L'élément y arrive sous la clé de ce vault, sans restriction : ses lecteurs et ses règles ne suivent pas. |
 | Coffre local, transfert | Pas de membres, donc pas de règles : copier un vault vers un coffre local garde les éléments en clair pour soi, sans leurs règles (dit dans le dialogue). |
 | `gv`, `gv recover` | Ouvrir un élément restreint avec son enveloppe ; `FORMATS.md` décrit l'enveloppe et la table. |
 | Guiterm | N'ouvre pas un élément restreint (avertissement, ne le touche pas — sa synchronisation le saute déjà). Un hôte qu'on ne peut plus modifier : son écriture refusée doit rester une erreur dite, pas une boucle. À vérifier dans `sync.rs`. |
@@ -92,8 +93,14 @@ un serveur compromis, ou la base volée, la contournerait (règle n°1).
    `RightsDialog.tsx`) et l'étiquette « droits particuliers » sur la fiche.
    Test `item_rules_grant_and_deny_writes_member_over_group_and_grant_over_deny`.
    Le popup de l'extension s'en tient au rôle (le serveur refuse le reste).
-3. **Lecture restreinte** : clés d'élément, enveloppes, re-chiffrement,
-   groupes et rotation, accès d'urgence, `gv`.
+3. **Lecture restreinte** — fait : migration `0019` (`item_readers`,
+   `item_keys`), `routes/readers.rs`, `wrap_item_key` / `wrapItemKey`
+   (vecteurs dans les deux sens) ; le client scelle chaque écriture sous la
+   bonne clé (`sealingKey`, refus plutôt que la clé du vault), la rotation
+   du vault laisse les éléments restreints tels quels, « Qui peut le lire »
+   dans « Droits… », clés posées par les admins ; `gv` et `gv recover` les
+   ouvrent. Tests `restricted_items_open_only_for_their_readers_and_follow_groups`,
+   `restricted.test.ts`. Reste : l'accès d'urgence.
 
 Chaque étape se livre seule, avec ses tests (`tests/api.rs`, unitaires
 web, scénario E2E de l'app pour les étapes 2 et 3).

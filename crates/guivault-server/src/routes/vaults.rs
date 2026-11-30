@@ -269,6 +269,10 @@ pub async fn update_member(
     if res.rows_affected() == 0 {
         return Err(AppError::not_found("membre"));
     }
+    // Plus admin : plus lecteur des éléments restreints où il n'est pas listé.
+    let mut conn = state.db.acquire().await?;
+    db::prune_item_keys(&mut conn, vault_id).await?;
+    drop(conn);
     Audit::new("member.update")
         .actor(user.id)
         .vault(vault_id)

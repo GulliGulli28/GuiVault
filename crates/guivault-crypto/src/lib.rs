@@ -480,6 +480,8 @@ const FORMAT_V2: u8 = 0x02;
 const VAULT_KEY_CONTEXT: &[u8] = b"guivault/v2/vault-key";
 /// Même enveloppe, remise à un contact d'urgence ([`wrap_emergency_key`]).
 const EMERGENCY_KEY_CONTEXT: &[u8] = b"guivault/v2/emergency-key";
+/// La clé propre d'un élément à lecture restreinte (`docs/DROITS.md`).
+const ITEM_KEY_CONTEXT: &[u8] = b"guivault/v2/item-key";
 
 /// Clé symétrique d'une enveloppe de format 2 : X25519 entre la clé privée
 /// de l'un et la clé publique de l'autre (le même secret des deux côtés),
@@ -628,6 +630,43 @@ pub fn unwrap_emergency_key(
     wrapped: &[u8],
 ) -> Result<UnwrappedVaultKey, CryptoError> {
     unwrap_format2(EMERGENCY_KEY_CONTEXT, account, vault_id, wrapped)
+}
+
+/// L'identifiant auquel une clé d'élément est liée : le vault **et**
+/// l'élément, pour qu'une enveloppe ne se replace pas sur un autre élément.
+fn item_key_scope(vault_id: &str, item_id: &str) -> String {
+    format!("{vault_id}\0{item_id}")
+}
+
+/// Enveloppe la clé propre d'un élément à lecture restreinte
+/// (`docs/DROITS.md`) pour un de ses lecteurs : le format 2 de
+/// [`wrap_vault_key`] sous le contexte `"guivault/v2/item-key"`, AAD =
+/// contexte ‖ `\0` ‖ vault_id ‖ `\0` ‖ item_id. Elle ne s'ouvre ni comme
+/// enveloppe de vault, ni pour un autre élément.
+pub fn wrap_item_key(
+    sender: &KeyPair,
+    recipient: &PublicKey,
+    vault_id: &str,
+    item_id: &str,
+    item_key: &SymmetricKey,
+) -> Result<Vec<u8>, CryptoError> {
+    wrap_format2(
+        ITEM_KEY_CONTEXT,
+        sender,
+        recipient,
+        &item_key_scope(vault_id, item_id),
+        item_key,
+    )
+}
+
+/// Inverse de [`wrap_item_key`].
+pub fn unwrap_item_key(
+    account: &UnlockedAccount,
+    vault_id: &str,
+    item_id: &str,
+    wrapped: &[u8],
+) -> Result<UnwrappedVaultKey, CryptoError> {
+    unwrap_format2(ITEM_KEY_CONTEXT, account, &item_key_scope(vault_id, item_id), wrapped)
 }
 
 /// AAD d'un item : lie le chiffré à son vault, son identifiant et son type.

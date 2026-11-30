@@ -277,6 +277,8 @@ export async function rekeyAccount(account: UnlockedAccount, newPassword: string
 const VAULT_KEY_CONTEXT = utf8.encode("guivault/v2/vault-key");
 /** Même enveloppe, remise à un contact d'urgence (`wrapEmergencyKey`). */
 const EMERGENCY_KEY_CONTEXT = utf8.encode("guivault/v2/emergency-key");
+/** La clé propre d'un élément à lecture restreinte (`wrapItemKey`). */
+const ITEM_KEY_CONTEXT = utf8.encode("guivault/v2/item-key");
 
 /** X25519 entre sa clé privée et la clé publique de l'autre (le même secret
  * des deux côtés), puis HKDF avec les deux clés publiques — expéditeur puis
@@ -357,6 +359,18 @@ export function wrapEmergencyKey(sender: KeyPair, recipientPk: Uint8Array, vault
 
 export function unwrapEmergencyKey(account: UnlockedAccount, vaultId: string, wrapped: Uint8Array): UnwrappedVaultKey {
   return unwrapFormat2(EMERGENCY_KEY_CONTEXT, account, vaultId, wrapped);
+}
+
+/** La clé propre d'un élément à lecture restreinte (`docs/DROITS.md`),
+ * enveloppée pour un lecteur : même format 2, sous le contexte
+ * `"guivault/v2/item-key"`, liée au vault **et** à l'élément.
+ * `wrap_item_key` côté Rust. */
+export function wrapItemKey(sender: KeyPair, recipientPk: Uint8Array, vaultId: string, itemId: string, itemKey: Uint8Array): Uint8Array {
+  return wrapFormat2(ITEM_KEY_CONTEXT, sender, recipientPk, `${vaultId}\0${itemId}`, itemKey);
+}
+
+export function unwrapItemKey(account: UnlockedAccount, vaultId: string, itemId: string, wrapped: Uint8Array): UnwrappedVaultKey {
+  return unwrapFormat2(ITEM_KEY_CONTEXT, account, `${vaultId}\0${itemId}`, wrapped);
 }
 
 /** `"guivault/v1/item\0" ‖ vault_id ‖ "\0" ‖ item_id ‖ "\0" ‖ item_type` : le

@@ -289,6 +289,22 @@ export interface Item {
   deleted: boolean;
   created_at: string;
   updated_at: string;
+  /** Lecture restreinte (`docs/DROITS.md`) : scellé sous la clé propre de
+   * l'élément, dont `item_key` est l'enveloppe pour soi (absente : on n'en
+   * est pas lecteur). */
+  restricted?: boolean;
+  item_key?: string;
+}
+
+/** Un lecteur d'un élément restreint : un membre ou un groupe. */
+export interface ItemReader {
+  user_id?: string;
+  group_id?: string;
+}
+
+export interface ItemReadersRow {
+  item_id: string;
+  readers: ItemReader[];
 }
 
 /** Une version précédente d'un item (historique) : même chiffré, même AAD

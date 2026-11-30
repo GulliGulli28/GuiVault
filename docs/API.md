@@ -16,7 +16,7 @@ Erreurs : `{ "code": "…", "message": "…" }` (+ champs selon le code, ex.
 `invitee_not_registered`, `totp_already_enabled`, `totp_not_setup`,
 `totp_not_enabled`, `invalid_code`, `challenge_expired`, `incomplete_rotation`, `unknown_member`,
 `unknown_group`, `too_many_groups`, `personal_vault`, `item_forbidden`, `invalid_rule`,
-`too_many_rules`, `site_icons_disabled`, `icon_not_found`, `private_address`, `invalid_url`,
+`too_many_rules`, `incomplete_keys`, `incomplete_versions`, `unexpected_key`, `site_icons_disabled`, `icon_not_found`, `private_address`, `invalid_url`,
 `unknown_item`, `unknown_grant`, `not_owner`, `send_unavailable`, `invalid_send_key`,
 `send_id_taken`, `send_too_large`, `too_many_sends`, `already_designated`,
 `already_accepted`, `not_accepted`, `already_requested`, `not_requested`,
@@ -151,6 +151,25 @@ quand une règle refuse, `403 forbidden` quand c'est le rôle (sans règle).
 
 Les règles ne suivent pas un élément déplacé vers un autre vault ; un
 membre qui quitte le vault, un groupe supprimé emportent les leurs.
+
+## Lecture restreinte
+
+Un élément lisible de certains membres seulement (`docs/DROITS.md`) : scellé
+sous sa clé propre, enveloppée pour chacun de ses lecteurs effectifs (admins
+et propriétaire, membres listés, membres des groupes listés). Son chiffré est
+servi à tous (`Item.restricted: true`) ; seuls ses lecteurs reçoivent
+`Item.item_key`, l'enveloppe de sa clé. Seul un lecteur peut le modifier
+(`403 item_forbidden`).
+
+| | Rôle | |
+|---|---|---|
+| `GET /vaults/{id}/readers` | membre | `[ItemReaders { item_id, readers: [ItemReader { user_id?, group_id? }] }]` |
+| `PUT /vaults/{id}/items/{item_id}/readers` | admin | `PutItemReadersRequest { readers, ciphertext, keys: [{ user_id, wrapped_key }], versions: [{ revision, ciphertext }], base_revision, manifest? }` → `Item` : restreindre, changer, renouveler la clé, ou rendre à tous (`readers` vide, clé du vault, aucune enveloppe). Une enveloppe par lecteur effectif, exactement (`400 incomplete_keys`) ; **toutes** les versions précédentes re-scellées (`400 incomplete_versions`) ; pas d'admin listé (`400 invalid_rule`). Pas de version de plus dans l'historique. Audit `item.readers` |
+| `GET /vaults/{id}/item-keys/missing` | admin | `[{ item_id, user_id }]` : les lecteurs effectifs sans enveloppe (nouvel admin, nouveau membre d'un groupe lecteur) |
+| `POST /vaults/{id}/item-keys` | admin | `{ keys: [{ item_id, user_id, wrapped_key }] }` : seulement celles qui manquent (`400 unexpected_key`). Audit `item.keys_added` |
+
+Qui sort d'un groupe lecteur ou n'est plus admin perd son enveloppe. Les
+contacts d'urgence voient les éléments restreints sans enveloppe.
 
 ## Invitations
 

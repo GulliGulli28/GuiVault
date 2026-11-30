@@ -52,11 +52,12 @@ export function serializeSession(state: SessionState, tokens: TokenPair): Stored
 export function deserializeSession(s: StoredSession): SessionState {
   const privateKey = fromBase64(s.account.privateKey);
   const publicKey = fromBase64(s.account.publicKey);
+  const account = { userKey: fromBase64(s.account.userKey), keypair: { privateKey, publicKey } };
   return {
     user: s.user,
-    account: { userKey: fromBase64(s.account.userKey), keypair: { privateKey, publicKey } },
+    account,
     fingerprint: fingerprint(publicKey),
-    vaults: s.vaults.map((v) => ({ ...v, key: fromBase64(v.key), keyFrom: v.keyFrom ?? { kind: "anonymous" } })),
+    vaults: s.vaults.map((v) => ({ ...v, key: fromBase64(v.key), keyFrom: v.keyFrom ?? { kind: "anonymous" }, account })),
     invitations: [],
     // Les accès d'urgence reviennent au prochain `/sync` : leurs clés ne
     // sont pas mises à plat.

@@ -114,7 +114,7 @@ export function toEntities(items: DecodedItem[]): GuiVaultEntity[] {
   const out: GuiVaultEntity[] = [];
   for (const it of items) {
     if (!it.ok) {
-      out.push({ id: it.id, kind: (it.itemType as GuiVaultEntity["kind"]) ?? "host", name: `(illisible) ${it.id.slice(0, 8)}`, path: "", parentId: null });
+      out.push({ id: it.id, kind: (it.itemType as GuiVaultEntity["kind"]) ?? "host", name: it.restricted ? t("Élément restreint") : `(illisible) ${it.id.slice(0, 8)}`, path: "", parentId: null, subtitle: it.restricted ? t("réservé à certains membres") : undefined });
       continue;
     }
     const parentId = payloadParent(it.payload);

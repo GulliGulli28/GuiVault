@@ -60,6 +60,11 @@ master key (32 o) ─ jamais stockée, jamais envoyée
                                     │ enveloppe, AAD = "guivault/v1/item" ‖ vault_id ‖ item_id ‖ type
                                     ▼
                                items (JSON chiffré), nom du vault
+
+                               clé d'élément (32 o, un élément à lecture restreinte) ─ item_keys (par lecteur,
+                                    │ même enveloppe X25519, contexte "guivault/v2/item-key", liée au vault et à l'élément)
+                                    ▼
+                               cet item seul (même format, même AAD) — docs/DROITS.md
 ```
 
 La *user key* scelle aussi les **réglages synchronisés** (AAD
