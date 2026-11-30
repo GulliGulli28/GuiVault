@@ -27,4 +27,14 @@ ignore = [
     # vide). Le correctif demande sqlx 0.9, alors que sqlx reste aligné sur
     # Guiterm (0.8). https://rustsec.org/advisories/RUSTSEC-2026-0459
     "RUSTSEC-2026-0459",
+
+    # curve25519-dalek 4.1.3 (tiré par crypto_box et x25519-dalek : les
+    # enveloppes de clés) : bug arithmétique dans le backend AVX-512 IFMA.
+    # Ce backend n'est compilé qu'avec un compilateur nightly
+    # (`cfg(all(curve25519_dalek_backend = "simd", nightly))`, voir
+    # `src/backend/mod.rs` du crate) ; tout se construit ici en stable, et
+    # X25519 passe par l'échelle de Montgomery, pas par ces multiplications.
+    # Le correctif est dans la 5.x, majeure, à faire avec Guiterm (versions
+    # crypto alignées). https://rustsec.org/advisories/RUSTSEC-2026-0620
+    "RUSTSEC-2026-0620",
 ]
