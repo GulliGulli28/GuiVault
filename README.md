@@ -418,6 +418,8 @@ dans [`docs/SECURITY.md`](docs/SECURITY.md).
 | `GUIVAULT_TRASH_DAYS` | `30` | Jours qu'un élément supprimé reste dans la corbeille |
 | `GUIVAULT_SEND_MAX_DAYS` | `30` | Durée de vie maximale d'un lien de partage (jours) ; `0` : liens désactivés, routes publiques comprises |
 | `GUIVAULT_HEALTH_LOOKUPS` | `true` | Relayer les recherches du rapport de santé (fuites par k-anonymat, liste des sites à 2FA) ; `false` : aucune requête sortante |
+| `GUIVAULT_SITE_ICONS` | `true` | Relayer la récupération des icônes de sites pour l'interface web (le serveur voit les adresses des sites demandés) ; `false` : aucune requête |
+| `GUIVAULT_SITE_ICONS_PRIVATE` | `false` | Le relais d'icônes peut atteindre des adresses privées ou locales (sites internes) ; à n'activer que si les membres peuvent voir le réseau du serveur |
 | `GUIVAULT_HIBP_URL` / `GUIVAULT_2FA_DIRECTORY_URL` | services publics | Où les relayer (miroir interne, tests) |
 | `GUIVAULT_MAX_ATTACHMENT_MB` | `100` | Taille maximale d'une pièce jointe (chiffrée) ; `0` : pièces jointes désactivées |
 | `GUIVAULT_QUOTA_MB` | `0` | Quota de stockage par compte (Mio de chiffrés dans les vaults qu'il possède) ; `0` : aucun. Modifiable compte par compte dans l'administration |

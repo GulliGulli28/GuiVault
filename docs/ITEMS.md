@@ -47,7 +47,9 @@ Champs communs (`SecretBase`) : `id`, `name`, `groupId`, `tags`,
 `favorite?`, `reprompt?` (redemander le mot de passe maître avant d'afficher,
 copier, remplir ou modifier — le `reprompt` de Bitwarden, importé et exporté
 avec lui), `notes?`, `fields?` (champs libres `{ name, value, type:
-text|hidden|boolean }`).
+text|hidden|boolean }`), `icon?` (une icône choisie, comme celle d'un hôte :
+de la banque de Guiterm, ou l'id d'un item `icon` du vault ; elle passe
+avant l'icône du site d'un identifiant).
 
 | `kind` | Champs propres |
 |---|---|

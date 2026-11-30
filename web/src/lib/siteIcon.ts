@@ -1,16 +1,21 @@
 /** Les icônes des sites (`Login.favicon`) : récupérées par l'application
  * (commande `site_fetch`, `app-tauri/src/site_fetch.rs`) ou le service
- * worker de l'extension, **directement auprès du site** — jamais par le
- * serveur GuiVault ni par un service tiers. Le site voit l'adresse IP de qui
- * la demande, d'où un réglage, désactivé par défaut. L'icône est ramenée à
- * une image PNG de 64 px au plus et rangée chiffrée dans l'identifiant : le
- * web et le mobile la montrent ensuite sans rien demander à personne.
+ * worker de l'extension, directement auprès du site (le serveur n'en sait
+ * rien) ; à défaut — l'interface web — par le relais du serveur
+ * (`GET /lookups/site-icon`, `routes/site_icons.rs` : il voit le site
+ * demandé, ne rend que des octets d'image). Jamais par un service tiers.
+ * Le site voit l'adresse de qui la demande, d'où un réglage, désactivé par
+ * défaut. L'icône est ramenée à une image PNG de 64 px au plus et rangée
+ * chiffrée dans l'identifiant : tout client la montre ensuite sans rien
+ * demander à personne.
  *
  * Pur sauf `renderIcon` (canvas) et `fillMissingIcons` (écritures) ; testé
  * par `siteIcon.test.ts`. */
 import { fromBase64, toBase64 } from "./bytes";
 import { changeItem, type DecodedItem, type VaultView } from "./session";
 import { canWrite, type Login, type Payload } from "./types";
+import { api, ApiError, supports } from "./api";
+import { siteFetchBridge } from "./platform";
 
 /** La taille de l'icône gardée, en pixels. */
 export const ICON_SIZE = 64;
@@ -189,6 +194,31 @@ export async function renderIcon(bytes: Uint8Array, type: string): Promise<strin
   g.imageSmoothingQuality = "high";
   g.drawImage(source, (side - w) / 2, (side - h) / 2, w, h);
   return canvas.toDataURL("image/png");
+}
+
+/** Le serveur relaie-t-il les icônes (`GET /health`, `site_icons`) ? Lu
+ * une fois par page. */
+let serverRelay: Promise<boolean> | null = null;
+
+/** De quoi récupérer l'icône d'un site, ou `null` : l'application ou
+ * l'extension d'abord (le site voit l'adresse de l'appareil, le serveur ne
+ * voit rien), sinon le relais du serveur (`routes/site_icons.rs` : il voit
+ * le site demandé). Une adresse privée refusée par le serveur rejette
+ * (`private_address`) ; un site sans icône rend `null`. */
+export async function siteIconSource(): Promise<((site: string) => Promise<string | null>) | null> {
+  const bridge = siteFetchBridge();
+  if (bridge) return (site) => fetchSiteIcon(site, bridge.fetch, renderIcon);
+  if (!supports("siteIcon")) return null;
+  serverRelay ??= api.health().then((h) => !!h.site_icons, () => false);
+  if (!(await serverRelay)) return null;
+  return async (site) => {
+    try {
+      return await renderIcon(await api.siteIcon(site), "");
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "icon_not_found") return null;
+      throw e;
+    }
+  };
 }
 
 /** L'icône d'un identifiant à afficher : une image `data:` matricielle, rien

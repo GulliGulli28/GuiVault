@@ -206,6 +206,13 @@ pub struct Config {
     pub health_lookups: bool,
     /// Base de l'API « range » de Have I Been Pwned.
     pub hibp_url: String,
+    /// Relayer la récupération des icônes de sites (`routes/site_icons.rs`) ;
+    /// `false` : aucune requête.
+    pub site_icons: bool,
+    /// Le relais d'icônes peut-il atteindre des adresses privées ou locales
+    /// (sites internes) ? Non par défaut : un membre ne doit pas lire le
+    /// réseau du serveur.
+    pub site_icons_private: bool,
     /// La liste des sites qui acceptent un code TOTP (2fa.directory).
     pub twofa_directory_url: String,
     /// Les seules adresses servies (API et interface) ; vide : toutes.
@@ -305,6 +312,8 @@ impl Config {
             },
             health_lookups: env_parse("GUIVAULT_HEALTH_LOOKUPS", true)?,
             hibp_url: env("GUIVAULT_HIBP_URL").unwrap_or_else(|| "https://api.pwnedpasswords.com".into()),
+            site_icons: env_parse("GUIVAULT_SITE_ICONS", true)?,
+            site_icons_private: env_parse("GUIVAULT_SITE_ICONS_PRIVATE", false)?,
             twofa_directory_url: env("GUIVAULT_2FA_DIRECTORY_URL")
                 .unwrap_or_else(|| "https://api.2fa.directory/v3/totp.json".into()),
             allowed_ips: IpAllowList::parse("GUIVAULT_ALLOWED_IPS", &env("GUIVAULT_ALLOWED_IPS").unwrap_or_default())?,
@@ -394,6 +403,8 @@ mod tests {
             passkeys: None,
             health_lookups: false,
             hibp_url: String::new(),
+            site_icons: false,
+            site_icons_private: false,
             twofa_directory_url: String::new(),
             allowed_ips: IpAllowList::default(),
             admin_allowed_ips: IpAllowList::default(),

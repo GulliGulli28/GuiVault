@@ -2,10 +2,11 @@
  * formulaires ont besoin de connaître du reste du vault (dossiers, hôtes pour
  * les relais, clés, snippets). */
 import type { DecodedItem } from "./session";
+import { matchesTerms } from "./vaultTree";
 import { payloadEntity, payloadName } from "./session";
 import { describeSecret, isSecret } from "./items";
 import { faviconOf } from "./siteIcon";
-import { KIND_LABELS, SQL_ENGINE_LABELS, type Account, type CustomIcon, type Group, type GuiVaultEntity, type Host, type Payload, type PrivateKey, type Snippet, type SqlConnection } from "./types";
+import { SQL_ENGINE_LABELS, type Account, type CustomIcon, type Group, type GuiVaultEntity, type Host, type Payload, type PrivateKey, type Snippet, type SqlConnection } from "./types";
 import { plural, t, translated } from "./i18n";
 
 export interface VaultIndex {
@@ -119,9 +120,17 @@ export function toEntities(items: DecodedItem[]): GuiVaultEntity[] {
     const parentId = payloadParent(it.payload);
     const { subtitle, search } = describeSecret(it.payload);
     const favorite = payloadEntityFavorite(it.payload) || undefined;
-    out.push({ id: it.id, kind: it.payload.kind, name: payloadName(it.payload) || t("(sans nom)"), path: groupPath(groups, parentId), parentId, subtitle: subtitle || undefined, search: search || undefined, favorite, favicon: faviconOf(it.payload), updatedAt: it.updatedAt, createdAt: it.createdAt, ...describeEntity(it.payload) });
+    out.push({ id: it.id, kind: it.payload.kind, name: payloadName(it.payload) || t("(sans nom)"), path: groupPath(groups, parentId), parentId, subtitle: subtitle || undefined, search: search || undefined, favorite, favicon: faviconOf(it.payload), updatedAt: it.updatedAt, createdAt: it.createdAt, ...describeEntity(it.payload), ...secretIcon(it.payload) });
   }
   return out;
+}
+
+/** L'icône choisie et les étiquettes d'un secret (`SecretBase`). */
+function secretIcon(p: Payload): Pick<GuiVaultEntity, "icon" | "tags"> {
+  if (!isSecret(p)) return {};
+  const e = payloadEntity(p);
+  const tags = Array.isArray(e.tags) ? (e.tags as unknown[]).filter((t): t is string => typeof t === "string" && !!t.trim()) : [];
+  return { ...(typeof e.icon === "string" && e.icon ? { icon: e.icon } : {}), ...(tags.length ? { tags } : {}) };
 }
 
 /** Ce que la ligne d'une entité Guiterm montre en plus de son nom — la même
@@ -201,10 +210,7 @@ export const SORT_LABELS: Record<SortMode, string> = translated({
  * les mots doivent correspondre. `extra` : ce qu'un appelant ajoute (le nom
  * du vault dans la recherche globale). */
 export function matchesQuery(e: GuiVaultEntity, query: string, extra = ""): boolean {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (terms.length === 0) return true;
-  const haystack = `${e.name} ${e.path} ${KIND_LABELS[e.kind]} ${e.search ?? ""} ${e.subtitle ?? ""} ${(e.tags ?? []).join(" ")} ${extra}`.toLowerCase();
-  return terms.every((t) => haystack.includes(t));
+  return matchesTerms(e, query.trim().toLowerCase().split(/\s+/).filter(Boolean), extra);
 }
 
 /** Les éléments (sans les dossiers) qui correspondent à `query`, triés par

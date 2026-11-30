@@ -1,3 +1,4 @@
+import { VaultGroups } from "./VaultGroups";
 import { Page } from "./Page";
 import { ACCENT_COLORS } from "../lib/preferences";
 import { setVaultColor, useVaultColors, VAULT_COLORS, vaultColor, vaultColorName } from "../lib/vaultColors";
@@ -190,6 +191,8 @@ function Body({ ctx, vault }: { ctx: PageContext; vault: VaultView }) {
             })}
           </section>
         )}
+
+        {!isPersonal && supports("vaultGroups") && !vault.emergency && <VaultGroups ctx={ctx} vault={vault} members={members} manage={manage} />}
 
         {manage && (
           <section className="flex flex-col gap-2.5">

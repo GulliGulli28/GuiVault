@@ -968,6 +968,35 @@ export async function completeInvitation(state: SessionState, vault: VaultView, 
   return api.completeInvitation(inv.id, b64(c.wrapVaultKey(state.account.keypair, pk, vault.id, vault.key)));
 }
 
+// ─── Groupes du vault (`docs/DROITS.md`) ───────────────────────────────────
+
+export interface VaultGroupView {
+  id: string;
+  /** `null` : à renommer (perdu par une rotation, ou illisible). */
+  name: string | null;
+  members: string[];
+}
+
+export async function loadGroups(vault: VaultView): Promise<VaultGroupView[]> {
+  const rows = await api.vaultGroups(vault.id);
+  const nameOf = (g: (typeof rows)[number]): string | null => {
+    try {
+      return g.name_enc ? c.openGroupName(vault.key, vault.id, g.id, unb64(g.name_enc)) || null : null;
+    } catch {
+      return null;
+    }
+  };
+  return rows.map((g) => ({ id: g.id, name: nameOf(g), members: g.members }));
+}
+
+export async function saveGroup(vault: VaultView, group: { id: string; name: string; members: string[] }): Promise<void> {
+  await api.putVaultGroup(vault.id, group.id, { name_enc: b64(c.sealGroupName(vault.key, vault.id, group.id, group.name)), members: group.members });
+}
+
+export async function deleteGroup(vault: VaultView, id: string): Promise<void> {
+  await api.deleteVaultGroup(vault.id, id);
+}
+
 /** Nouvelle clé : chaque item est re-chiffré, une enveloppe est scellée vers
  * chaque membre restant — dont l'empreinte doit être vérifiée, sinon le
  * serveur pourrait glisser une clé à lui dans la liste. */
@@ -975,6 +1004,7 @@ export async function rotateVaultKey(state: SessionState, vault: VaultView, memb
   const fresh = await api.vault(vault.id);
   const page = await api.items(vault.id);
   const history = await api.vaultVersions(vault.id);
+  const groups = supports("vaultGroups") ? await loadGroups(vault) : undefined;
   const newKey = randomBytes(c.KEY_LEN);
   const sealed = page.items.map((it) => {
     const plain = c.openItem(vault.key, vault.id, it.id, it.item_type, unb64(it.ciphertext));
@@ -1009,6 +1039,9 @@ export async function rotateVaultKey(state: SessionState, vault: VaultView, memb
     versions,
     emergency: vault.role === "owner" ? await rotatedEmergencyKeys(state, vault.id, newKey) : undefined,
     manifest: manifest ? b64(sealManifest(newKey, vault.id, manifest)) : undefined,
+    // Les noms des groupes suivent la clé ; un nom perdu (rotation d'un
+    // client d'avant les groupes) repart vide, à renommer.
+    groups: groups?.map((g) => ({ id: g.id, name_enc: b64(c.sealGroupName(newKey, vault.id, g.id, g.name ?? "")) })),
     base_revision: fresh.revision,
   });
   if (manifest) observeCounter(vault.id, manifest.counter);

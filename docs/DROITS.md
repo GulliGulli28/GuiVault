@@ -1,0 +1,99 @@
+# Droits par élément
+
+Dans un vault partagé, chaque membre a un rôle (`reader`, `writer`,
+`admin`, `owner`) qui vaut pour tous les éléments. On veut qu'un **admin du
+vault** puisse, élément par élément, changer qui peut **lire** et qui peut
+**modifier** : pour des membres, ou pour des **groupes** de membres. Sans
+réglage, rien ne change : le rôle s'applique.
+
+Exemple : le compte de service LDAP du vault « Infra » n'est lisible que du
+groupe « Admins système » ; la page de procédure, lisible de tous, n'est
+modifiable que par deux personnes.
+
+## Les règles
+
+Décidées le 27 novembre 2026 : admins et propriétaire toujours tout, lecture
+restreinte par une liste de qui lit, groupes propres au vault.
+
+- **Admins et propriétaire lisent et modifient tout.** Ce sont eux qui
+  posent les règles : une règle contre eux se contournerait (ils changent
+  les règles, font la rotation de clé). Les règles visent les `reader` et
+  les `writer`.
+- **Lecture** : un élément est lisible de tous les membres (défaut), ou
+  **restreint** à une liste de membres et de groupes. Une liste plutôt que
+  des refus : un nouveau membre, ou un membre ajouté à un groupe sans
+  rapport, ne lit pas un élément restreint par défaut.
+- **Écriture** : le rôle par défaut, et des exceptions par membre ou par
+  groupe — **accorder** (un `reader` peut modifier cet élément) ou
+  **retirer** (un `writer` ne peut pas). Qui ne lit pas un élément ne peut
+  pas le modifier.
+- **Priorité** : une règle qui nomme le membre l'emporte sur celle d'un de
+  ses groupes ; entre deux groupes, l'accord l'emporte sur le retrait.
+- **Groupes** : propres à un vault, gérés par ses admins (nom chiffré sous
+  la clé du vault, membres pris parmi ceux du vault).
+
+## Comment c'est garanti
+
+Les deux droits ne se protègent pas de la même façon.
+
+**L'écriture est une règle du serveur.** Il refuse `PUT` / `DELETE` d'un
+élément à qui n'en a pas le droit (`403 item_forbidden`), comme il le fait
+déjà d'un `reader`. Pas de crypto nouvelle : le serveur sait déjà qui écrit
+quoi. Règles stockées en clair côté serveur (qui, quel élément, accord ou
+retrait), c'est de la métadonnée comme les rôles.
+
+**La lecture est garantie par le chiffrement**, pas par le serveur : sinon
+un serveur compromis, ou la base volée, la contournerait (règle n°1).
+
+- Un élément restreint est scellé sous **sa propre clé** (32 octets
+  aléatoires), avec le même format et la même AAD qu'aujourd'hui
+  (`seal_item`, `0x01` inchangé) — seule la clé change.
+- Cette clé est **enveloppée pour chaque lecteur** (et chaque admin) comme
+  l'est la clé du vault (`wrap_vault_key`, format `0x02`, avec une AAD qui
+  la lie au vault **et** à l'élément : une enveloppe ne se replace pas sur
+  un autre élément). Le serveur garde les enveloppes et ne remet à chacun
+  que la sienne.
+- Le chiffré est servi **à tous les membres** : le manifeste ne change pas
+  (empreinte du chiffré), et les autres voient une ligne « Élément
+  restreint », sans nom ni contenu — son type est déjà visible du serveur.
+- **Restreindre** un élément le re-chiffre sous une clé neuve, **versions
+  précédentes comprises** (elles étaient lisibles de tous) ; **retirer un
+  lecteur** fait de même (il a pu garder la clé) : une rotation, mais pour
+  un élément. Ce qu'un membre a déjà lu ou copié avant ne s'efface pas.
+- **Les groupes bougent les clés** : ajouter un membre à un groupe qui lit
+  des éléments restreints lui enveloppe leurs clés ; l'en retirer les
+  re-chiffre. C'est le client d'un admin qui le fait (il a les clés), dans
+  la même opération.
+
+## Ce que ça touche
+
+| Où | Quoi |
+|---|---|
+| Serveur | Migrations : groupes du vault (`vault_groups`, `vault_group_members`), règles par élément (`item_rules`), enveloppes de clés d'élément (`item_keys`) — dans `backup::TABLES`. Routes des groupes et des règles (admins), refus d'écrire, enveloppes servies avec les items. Audit de chaque changement. `tests/api.rs`. |
+| `guivault-crypto` | Envelopper une clé d'élément (AAD propre), vecteurs d'interop avec le web. |
+| Web, extension | Groupes dans les réglages du vault ; panneau « Droits » sur la fiche (admins) ; ligne « Élément restreint » ; ouvrir un élément restreint avec sa clé ; boutons d'écriture masqués quand on ne peut pas. |
+| Rotation de clé du vault | Les clés d'élément ne changent pas ; retirer un membre du vault re-chiffre les éléments restreints qu'il lisait. |
+| Invitations | Rien pour les éléments restreints (liste explicite) ; un membre invité dans un groupe reçoit leurs clés. |
+| Accès d'urgence | Le contact voit ce que voit le propriétaire : les clés d'élément lui sont enveloppées comme la clé du vault. |
+| Coffre local, transfert | Pas de membres, donc pas de règles : copier un vault vers un coffre local garde les éléments en clair pour soi, sans leurs règles (dit dans le dialogue). |
+| `gv`, `gv recover` | Ouvrir un élément restreint avec son enveloppe ; `FORMATS.md` décrit l'enveloppe et la table. |
+| Guiterm | N'ouvre pas un élément restreint (avertissement, ne le touche pas — sa synchronisation le saute déjà). Un hôte qu'on ne peut plus modifier : son écriture refusée doit rester une erreur dite, pas une boucle. À vérifier dans `sync.rs`. |
+
+## Étapes
+
+1. **Groupes du vault** — fait : `routes/groups.rs` (migration `0017`,
+   noms re-scellés par la rotation), `components/VaultGroups.tsx` dans les
+   réglages du vault, test `vault_groups_are_set_by_admins_and_follow_membership_and_rotation`.
+   Sans effet tant qu'aucune règle ne les cite.
+2. **Écriture par élément** — fait : migration `0018` (`item_rules`),
+   `routes/rules.rs`, refus dans `db::require_item_write` (items, purge,
+   pièces jointes) ; côté web `lib/rights.ts` (la même règle, testée),
+   boutons d'écriture selon l'élément, « Droits… » (admins,
+   `RightsDialog.tsx`) et l'étiquette « droits particuliers » sur la fiche.
+   Test `item_rules_grant_and_deny_writes_member_over_group_and_grant_over_deny`.
+   Le popup de l'extension s'en tient au rôle (le serveur refuse le reste).
+3. **Lecture restreinte** : clés d'élément, enveloppes, re-chiffrement,
+   groupes et rotation, accès d'urgence, `gv`.
+
+Chaque étape se livre seule, avec ses tests (`tests/api.rs`, unitaires
+web, scénario E2E de l'app pour les étapes 2 et 3).

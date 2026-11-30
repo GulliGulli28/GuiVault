@@ -157,6 +157,10 @@ pub struct SecretBase {
     /// n'est qu'ici (`docs/PIECES-JOINTES.md`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<FileAttachment>>,
+    /// Une icône choisie : de la banque de Guiterm, ou l'id d'un item `icon`
+    /// du vault — la même convention que `icon` d'un hôte ou d'un dossier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// Les champs que cette version ne connaît pas, conservés tels quels.
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,

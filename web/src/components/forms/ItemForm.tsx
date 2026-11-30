@@ -16,7 +16,7 @@ import { AwsForm } from "./AwsForm";
 import { ApiKeyForm } from "./ApiKeyForm";
 import { RunbookForm } from "./RunbookForm";
 import { AccountForm } from "./AccountForm";
-import { DraftContext, type DraftContextValue } from "./common";
+import { DraftContext, IconsContext, type DraftContextValue } from "./common";
 
 /** Le formulaire qui va avec un type d'item — partagé par l'interface web
  * et le popup de l'extension. */
@@ -67,7 +67,12 @@ export function ItemForm({ kind, initial, draft, onDraft, index, defaultGroupId,
       }
     } : undefined,
   }), [draft, kind, !!onDraft]); // eslint-disable-line react-hooks/exhaustive-deps
-  return <DraftContext.Provider value={ctx}>{form(kind, initial, index, defaultGroupId, onSave, onCancel, onAddIcon)}</DraftContext.Provider>;
+  const icons = useMemo(() => ({ customIcons: index.icons, onAddIcon }), [index.icons, onAddIcon]);
+  return (
+    <DraftContext.Provider value={ctx}>
+      <IconsContext.Provider value={icons}>{form(kind, initial, index, defaultGroupId, onSave, onCancel, onAddIcon)}</IconsContext.Provider>
+    </DraftContext.Provider>
+  );
 }
 
 function form(kind: ItemKind, initial: Payload | undefined, index: VaultIndex, defaultGroupId: string | null | undefined, onSave: (p: Payload) => Promise<void>, onCancel: () => void, onAddIcon?: (icon: CustomIcon) => Promise<void>) {

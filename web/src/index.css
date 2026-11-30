@@ -697,19 +697,25 @@ canvas:focus-visible {
   background: var(--c-bg);
   isolation: isolate;
 }
+/* Le flou sur chaque tache (pas sur le conteneur), sans mélange de couleurs,
+   chaque tache sur son propre calque : un flou de conteneur avec des
+   enfants animés et `mix-blend-mode`, sous les cartes à `backdrop-filter`,
+   faisait clignoter le panneau (Chromium, Windows). */
 .aurora {
   position: absolute;
   inset: -20%;
   z-index: -1;
-  filter: blur(70px);
   opacity: 0.55;
+  pointer-events: none;
 }
 .aurora span {
   position: absolute;
   width: 55%;
   height: 55%;
   border-radius: 50%;
-  mix-blend-mode: screen;
+  filter: blur(60px);
+  will-change: transform;
+  backface-visibility: hidden;
 }
 .aurora span:nth-child(1) {
   left: 10%;
@@ -732,9 +738,6 @@ canvas:focus-visible {
 }
 :root[data-mode="light"] .aurora {
   opacity: 0.6;
-}
-:root[data-mode="light"] .aurora span {
-  mix-blend-mode: multiply;
 }
 @keyframes aurora-a {
   to { transform: translate(28%, 22%) scale(1.15); }
@@ -801,6 +804,7 @@ canvas:focus-visible {
   box-shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.55), inset 0 1px 0 color-mix(in srgb, white 8%, transparent);
   color: var(--c-text);
   font-size: 13.5px;
+  will-change: transform;
 }
 .float-a { animation: float 9s ease-in-out infinite; }
 .float-b { animation: float 11s ease-in-out -3s infinite; }

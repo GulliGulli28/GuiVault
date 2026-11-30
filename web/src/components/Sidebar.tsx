@@ -3,6 +3,7 @@ import type { PageContext } from "../App";
 import { navigate, routeHash, type Route } from "../lib/route";
 import type { VaultView } from "../lib/session";
 import { healthSummary, useAllItems } from "../lib/allItems";
+import { tagCounts } from "../lib/tags";
 import { personInitials } from "../lib/tiles";
 import { useVaultColors, vaultColor } from "../lib/vaultColors";
 import { supports } from "../lib/api";
@@ -16,6 +17,9 @@ import { NewVaultDialog } from "./NewVault";
 import { NARROW, TOUCH, useMediaQuery } from "../hooks/useMediaQuery";
 import { t } from "../lib/i18n";
 
+/** Les étiquettes montrées avant « Toutes ». */
+const TAGS_SHOWN = 8;
+
 /** La barre latérale (`docs/DESIGN.md`) : l'accueil, les coffres avec leur
  * pastille et leur nombre d'éléments, les outils, la sécurité ; en pied, le
  * compte, les paramètres et « Verrouiller ». */
@@ -27,6 +31,8 @@ export function Sidebar({ ctx, route, onLogout, onLock, onSearch, width }: { ctx
   const closeCreating = useCallback(() => setCreating(false), []);
   const colors = useVaultColors();
   const { items, counts } = useAllItems(session, ctx.error);
+  const tags = useMemo(() => tagCounts(items.map((i) => i.item.payload)), [items]);
+  const [allTags, setAllTags] = useState(false);
   const totpCount = useMemo(() => items.filter((x) => x.item.payload.kind === "login" && x.item.payload.login.totp).length, [items]);
   const health = useMemo(() => healthSummary(items), [items]);
   // Étroit : le tiroir est ouvert pour une page ; en changer (lien, palette,
@@ -124,6 +130,21 @@ export function Sidebar({ ctx, route, onLogout, onLock, onSearch, width }: { ctx
           <nav aria-label={t("Confiés")} className="flex flex-col gap-0.5">
             {label(t("Confiés"))}
             {session.emergencyVaults.map((v) => vaultRow(v, <span title={t("Confié par {0}, en lecture seule", v.emergency?.grantor ?? "")} className="flex shrink-0 text-[var(--c-text-muted)]"><IconLifebuoy size={13} /></span>))}
+          </nav>
+        )}
+
+        {/* Les étiquettes de tous les vaults, comme 1Password : une page par
+            étiquette ; au-delà de huit, repliées. */}
+        {tags.length > 0 && (
+          <nav aria-label={t("Étiquettes")} className="flex flex-col gap-0.5">
+            {label(t("Étiquettes"), tags.length > TAGS_SHOWN ? <button onClick={() => setAllTags((v) => !v)} className="btn btn-ghost btn-sm -mr-1.5 h-6 px-1.5 text-[11.5px]" aria-expanded={allTags}>{allTags ? t("Moins") : t("Toutes ({0})", tags.length)}</button> : undefined)}
+            {(allTags ? tags : tags.slice(0, TAGS_SHOWN)).map((c) => nav(
+              { page: "tag", tag: c.tag },
+              route.page === "tag" && route.tag.toLowerCase() === c.tag.toLowerCase(),
+              <span aria-hidden="true" className="flex w-4 shrink-0 justify-center text-[14px] text-[var(--c-text-muted)]">#</span>,
+              c.tag,
+              <span className="shrink-0 text-[12px] tabular-nums text-[var(--c-text-muted)]">{c.count}</span>,
+            ))}
           </nav>
         )}
 

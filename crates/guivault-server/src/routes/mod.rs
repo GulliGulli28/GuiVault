@@ -20,13 +20,16 @@ pub mod audit;
 pub mod auth;
 pub mod emergency;
 pub mod events;
+pub mod groups;
 pub mod health;
 pub mod history;
 pub mod invitations;
 pub mod items;
 pub mod lookups;
 pub mod passkeys;
+pub mod rules;
 pub mod sends;
+pub mod site_icons;
 pub mod sync;
 pub mod totp;
 pub mod travel;
@@ -111,6 +114,13 @@ pub fn router(state: AppState) -> Router {
             "/vaults/{id}/invitations",
             get(invitations::list_for_vault).post(invitations::create),
         )
+        .route("/vaults/{id}/groups", get(groups::list))
+        .route(
+            "/vaults/{id}/groups/{group_id}",
+            axum::routing::put(groups::put).delete(groups::delete),
+        )
+        .route("/vaults/{id}/rules", get(rules::list))
+        .route("/vaults/{id}/items/{item_id}/rules", axum::routing::put(rules::put))
         .route("/vaults/{id}/items", get(items::list))
         .route("/vaults/{id}/import", post(items::import))
         .route(
@@ -144,6 +154,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/lookups/pwned-passwords/{prefix}", get(lookups::pwned_range))
         .route("/lookups/2fa-directory", get(lookups::twofa_directory))
+        .route("/lookups/site-icon", get(site_icons::site_icon))
         .route("/sends", get(sends::list).post(sends::create))
         .route("/sends/{id}", delete(sends::delete))
         .route("/sends/{id}/complete", post(sends::complete))

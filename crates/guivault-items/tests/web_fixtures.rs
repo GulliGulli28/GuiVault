@@ -54,6 +54,11 @@ fn web_items_parse_and_roundtrip() {
     let attachment = &note.base.attachments.as_ref().unwrap()[0];
     assert_eq!((attachment.name.as_str(), attachment.size), ("scan.pdf", 12345));
 
+    let card = SecretItem::from_json(values[2].to_string().as_bytes()).unwrap();
+    assert_eq!(
+        card.base().icon.as_deref(),
+        Some("99999999-9999-4999-8999-999999999999")
+    );
     let SecretItem::Aws { aws } = SecretItem::from_json(values[4].to_string().as_bytes()).unwrap() else {
         panic!()
     };

@@ -318,6 +318,61 @@ pub async fn vault_with_role<'e>(
     Ok(v)
 }
 
+/// Le vault, si l'utilisateur peut **modifier** cet item : son rôle, puis
+/// les règles de l'item (`docs/DROITS.md`) — celle qui le nomme, sinon
+/// celles de ses groupes (un accord l'emporte), sinon le rôle. Admins et
+/// propriétaire peuvent tout. Sinon `403 item_forbidden`.
+pub async fn require_item_write(
+    db: &sqlx::PgPool,
+    user_id: Uuid,
+    vault_id: Uuid,
+    item_id: Uuid,
+) -> Result<VaultRow, AppError> {
+    let v = vault_for_user(db, user_id, vault_id).await?;
+    let role = v.role();
+    if role >= Role::Admin {
+        return Ok(v);
+    }
+    let own: Option<(bool,)> =
+        sqlx::query_as("SELECT can_write FROM item_rules WHERE vault_id = $1 AND item_id = $2 AND user_id = $3")
+            .bind(vault_id)
+            .bind(item_id)
+            .bind(user_id)
+            .fetch_optional(db)
+            .await?;
+    let allowed = match own {
+        Some((w,)) => w,
+        None => {
+            let (any, grant): (i64, Option<bool>) = sqlx::query_as(
+                "SELECT count(*), bool_or(r.can_write) FROM item_rules r
+                 JOIN vault_group_members m ON m.vault_id = r.vault_id AND m.group_id = r.group_id AND m.user_id = $3
+                 WHERE r.vault_id = $1 AND r.item_id = $2",
+            )
+            .bind(vault_id)
+            .bind(item_id)
+            .bind(user_id)
+            .fetch_one(db)
+            .await?;
+            if any == 0 {
+                // Sans règle : le rôle, avec l'erreur de toujours.
+                if role < Role::Writer {
+                    return Err(AppError::forbidden("rôle writer requis"));
+                }
+                return Ok(v);
+            }
+            grant.unwrap_or(false)
+        }
+    };
+    if !allowed {
+        return Err(AppError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "item_forbidden",
+            "les droits de cet élément ne vous permettent pas de le modifier",
+        ));
+    }
+    Ok(v)
+}
+
 #[derive(sqlx::FromRow)]
 pub struct ItemRow {
     pub id: Uuid,

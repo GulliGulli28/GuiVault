@@ -131,7 +131,8 @@ pub async fn create(
             "taille et nombre de morceaux incohérents",
         ));
     }
-    db::vault_with_role(&state.db, user.id, vault_id, Role::Writer).await?;
+    // Joindre un fichier, c'est modifier l'item : ses droits s'appliquent.
+    db::require_item_write(&state.db, user.id, vault_id, req.item_id).await?;
     let mut tx = state.db.begin().await?;
     sqlx::query("SELECT 1 FROM vaults WHERE id = $1 FOR UPDATE")
         .bind(vault_id)
@@ -187,8 +188,9 @@ pub async fn put_chunk(
     body: Bytes,
 ) -> ApiResult<StatusCode> {
     enabled(&state)?;
-    db::vault_with_role(&state.db, user.id, vault_id, Role::Writer).await?;
+    db::vault_with_role(&state.db, user.id, vault_id, Role::Reader).await?;
     let a = fetch(&state.db, vault_id, id).await?;
+    db::require_item_write(&state.db, user.id, vault_id, a.item_id).await?;
     if a.complete {
         return Err(AppError::conflict(
             "attachment_complete",
@@ -227,7 +229,9 @@ pub async fn complete(
     Path((vault_id, id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<Json<Attachment>> {
     enabled(&state)?;
-    db::vault_with_role(&state.db, user.id, vault_id, Role::Writer).await?;
+    db::vault_with_role(&state.db, user.id, vault_id, Role::Reader).await?;
+    let item_id = fetch(&state.db, vault_id, id).await?.item_id;
+    db::require_item_write(&state.db, user.id, vault_id, item_id).await?;
     let mut tx = state.db.begin().await?;
     let a = fetch(&mut *tx, vault_id, id).await?;
     let (count, bytes): (i64, i64) = sqlx::query_as(
@@ -289,7 +293,9 @@ pub async fn delete(
     ClientIp(ip): ClientIp,
     Path((vault_id, id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<StatusCode> {
-    db::vault_with_role(&state.db, user.id, vault_id, Role::Writer).await?;
+    db::vault_with_role(&state.db, user.id, vault_id, Role::Reader).await?;
+    let item_id = fetch(&state.db, vault_id, id).await?.item_id;
+    db::require_item_write(&state.db, user.id, vault_id, item_id).await?;
     let mut tx = state.db.begin().await?;
     let res = sqlx::query("DELETE FROM attachments WHERE vault_id = $1 AND id = $2")
         .bind(vault_id)
@@ -319,8 +325,10 @@ pub async fn move_to(
     Path((vault_id, id)): Path<(Uuid, Uuid)>,
     Json(req): Json<MoveAttachmentRequest>,
 ) -> ApiResult<Json<Attachment>> {
-    db::vault_with_role(&state.db, user.id, vault_id, Role::Writer).await?;
-    db::vault_with_role(&state.db, user.id, req.vault_id, Role::Writer).await?;
+    db::vault_with_role(&state.db, user.id, vault_id, Role::Reader).await?;
+    let from_item = fetch(&state.db, vault_id, id).await?.item_id;
+    db::require_item_write(&state.db, user.id, vault_id, from_item).await?;
+    db::require_item_write(&state.db, user.id, req.vault_id, req.item_id).await?;
     let mut tx = state.db.begin().await?;
     let a = fetch(&mut *tx, vault_id, id).await?;
     item_is_live(&mut *tx, req.vault_id, req.item_id).await?;

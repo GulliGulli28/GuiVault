@@ -25,7 +25,7 @@ import { AutoTypeSettings } from "./AutoType";
 import { AppSettings } from "./AppSettings";
 import { LocalBackups } from "./LocalBackups";
 import { CoffreExport } from "./CoffreExport";
-import { autoTypeBridge, backupBridge, coffreBridge, coffreFileBridge, siteFetchBridge, sshAgentBridge, systemBridge } from "../lib/platform";
+import { autoTypeBridge, backupBridge, coffreBridge, coffreFileBridge, sshAgentBridge, systemBridge } from "../lib/platform";
 import { AppSiteIcons } from "./SiteIconsSetting";
 import { TransferDialog } from "./TransferDialog";
 import { RecoveryKit } from "./RecoveryKit";
@@ -33,7 +33,7 @@ import { TravelSettings } from "./TravelSettings";
 import { SyncCoffreDialog } from "./SyncCoffreDialog";
 import { SshAgentSettings } from "./SshAgent";
 import { IconChevronRight, IconKeyboard, IconKeychain, IconMonitor, IconPalette, IconSettings, IconShield } from "./ui-icons";
-import { CopyButton, Eyebrow, Fingerprint, formatAgo, formatWhen, InfoTip, Modal, PasswordInput, SettingRow } from "./ui";
+import { CopyButton, Fingerprint, formatAgo, formatWhen, InfoTip, Modal, PasswordInput, SettingRow } from "./ui";
 import { t, translated } from "../lib/i18n";
 
 /** Les catégories, avec leur nom — la colonne de gauche du panneau
@@ -259,12 +259,7 @@ export function SettingsPage({ ctx, section }: { ctx: PageContext; section: Sett
           {current.key === "application" && <AppSettings error={ctx.error} />}
           {/* Les icônes des sites : Application au bureau ; Android n'a pas
               cette catégorie, elles vont dans Sécurité. */}
-          {current.key === (systemBridge() ? "application" : "securite") && siteFetchBridge() && (
-            <section className="mt-6 max-w-2xl space-y-1.5">
-              <Eyebrow>{t("Icônes des sites")}</Eyebrow>
-              <AppSiteIcons ctx={ctx} />
-            </section>
-          )}
+          {current.key === (systemBridge() ? "application" : "securite") && !session.offline && <div className="mt-6"><AppSiteIcons ctx={ctx} /></div>}
 
           {current.key === "urgence" && <EmergencySettings ctx={ctx} />}
 

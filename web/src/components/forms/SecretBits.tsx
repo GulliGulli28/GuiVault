@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import type { CustomField, Group, SecretBase } from "../../lib/types";
 import { IconStar } from "../secret-icons";
 import { IconClose } from "../ui-icons";
 import { InfoTip, PasswordInput } from "../ui";
-import { Field, GroupSelect, TagsInput } from "./common";
+import { Field, GroupSelect, IconsContext, TagsInput } from "./common";
+import { IconField } from "../IconPicker";
+import { tileInitial } from "../../lib/tiles";
 import { t } from "../../lib/i18n";
 
 /** Le tronc commun des formulaires de secrets : nom et favori en tête,
@@ -29,9 +31,22 @@ export function SecretHeader<T extends SecretBase>({ value, onChange, placeholde
   );
 }
 
-export function SecretFooter<T extends SecretBase>({ value, onChange, groups, withoutNotes }: { value: T; onChange: (v: T) => void; groups: Group[]; withoutNotes?: boolean }) {
+/** Le champ « Icône » d'un secret : de la banque de Guiterm ou du vault
+ * (`IconPicker`), comme un hôte ; sans, l'initiale du nom (ou l'icône du
+ * site d'un identifiant). */
+export function SecretIconField({ value, onChange, fallback }: { value: string | undefined; onChange: (icon: string | undefined) => void; fallback: ReactNode }) {
+  const { customIcons, onAddIcon } = useContext(IconsContext);
+  return <IconField value={value ?? null} onChange={(id) => onChange(id ?? undefined)} customIcons={customIcons} onAddIcon={onAddIcon} fallback={fallback} />;
+}
+
+export function SecretFooter<T extends SecretBase>({ value, onChange, groups, withoutNotes, withoutIcon }: { value: T; onChange: (v: T) => void; groups: Group[]; withoutNotes?: boolean; withoutIcon?: boolean }) {
   return (
     <>
+      {!withoutIcon && (
+        <Field group label={t("Icône")}>
+          <SecretIconField value={value.icon} onChange={(icon) => { const { icon: _, ...rest } = value; onChange((icon ? { ...rest, icon } : rest) as T); }} fallback={<span className="text-[12px] font-semibold">{tileInitial(value.name || "?")}</span>} />
+        </Field>
+      )}
       {!withoutNotes && (
         <Field label={t("Notes")}>
           <textarea value={value.notes ?? ""} onChange={(e) => onChange({ ...value, notes: e.target.value || undefined })} rows={3} className="input" />

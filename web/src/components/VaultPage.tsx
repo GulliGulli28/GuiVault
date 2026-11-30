@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { copiesFor, duplicateOf } from "../lib/duplicates";
 import type { PageContext } from "../App";
 import { errorMessage, supports } from "../lib/api";
-import { autoTypeBridge, siteFetchBridge } from "../lib/platform";
+import { autoTypeBridge } from "../lib/platform";
 import { performAutoType } from "./AutoType";
 import { filterEntities, indexItems, SORT_LABELS, toEntities, withParent, type SortMode } from "../lib/entities";
 import { plainShortcut } from "../lib/keyboard";
@@ -16,14 +16,14 @@ import { pinnedEmailFor } from "../lib/pins";
 import { navigate } from "../lib/route";
 import { problemItem, problemText, type ManifestProblem } from "../lib/manifest";
 import { acceptIntegrity, changeItem, deleteItem, findVault, loadItems, moveItem, payloadEntity, payloadName, putPayload, RevisionConflict, type DecodedItem, type VaultView } from "../lib/session";
-import { canWrite, KIND_LABELS, KIND_LABELS_PLURAL, ROLE_HINTS, ROLE_LABELS, type CustomIcon, type GuiVaultEntity, type ItemKind, type Payload } from "../lib/types";
+import { canManage, canWrite, KIND_LABELS, KIND_LABELS_PLURAL, ROLE_HINTS, ROLE_LABELS, type CustomIcon, type GuiVaultEntity, type ItemKind, type Payload } from "../lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useReprompt } from "./Reprompt";
 import { needsReprompt } from "../lib/reprompt";
 import { ItemTile, ItemTree, KIND_ICONS, type FolderNaming } from "./ItemTree";
 import { ItemView } from "./ItemView";
 import { ItemForm } from "./forms/ItemForm";
-import { IconDots, IconFolderPlus, IconHistory, IconLink, IconShieldClock, IconSort, IconStar, IconTools } from "./secret-icons";
+import { IconDots, IconFolderPlus, IconHistory, IconLink, IconShieldClock, IconSort, IconStar, IconTools, IconUsers } from "./secret-icons";
 import { ShareLinkDialog } from "./SendsPage";
 import { ItemHistory } from "./ItemHistory";
 import { AttachmentsPanel } from "./AttachmentsPanel";
@@ -31,7 +31,9 @@ import { IntegrityBanner } from "./IntegrityBanner";
 import { useMerge } from "./MergeDialog";
 import { linkedItems, syncLinked } from "../lib/accounts";
 import { AccountCallout } from "./AccountCallout";
-import { fetchSiteIcon, fillMissingIcons, localSiteIcons, renderIcon } from "../lib/siteIcon";
+import { RightsDialog } from "./RightsDialog";
+import { canWriteItem, loadRights, NO_RIGHTS, type VaultRights } from "../lib/rights";
+import { fillMissingIcons, localSiteIcons, siteIconSource } from "../lib/siteIcon";
 import { ShortcutsHelp } from "./ShortcutsHelp";
 import { ItemAside } from "./ItemAside";
 import { NewVaultDialog } from "./NewVault";
@@ -178,6 +180,10 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
   const [folderMenu, setFolderMenu] = useState<{ folderId: string; x: number; y: number } | null>(null);
   const slow = useDelayed(loading);
   const writable = canWrite(vault.role) && problems.length === 0;
+  const [rights, setRights] = useState<VaultRights>(NO_RIGHTS);
+  /** Modifier cet élément : le rôle et les droits de l'élément (un lecteur
+   * peut en avoir reçu, un éditeur se l'être vu retirer). */
+  const canEdit = (id: string) => problems.length === 0 && !emergency && canWriteItem(vault.role, ctx.session.user.id, rights, id);
   // La colonne de la liste se redimensionne, comme les panneaux de Guiterm.
   const list = usePersistedPane("vault-list", { initial: 380, min: 300, max: 720, axis: "horizontal", mode: "px" });
   const editingRef = useRef(false);
@@ -202,6 +208,9 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
       setItems(page.items);
       setProblems(page.problems);
       putVaultItems(vaultRef.current.id, page.revision, page.items);
+      // Les droits par élément d'un vault partagé (`docs/DROITS.md`).
+      const v = vaultRef.current;
+      if (v.kind === "shared" && !v.emergency && supports("vaultRules") && !ctxRef.current.session.offline) setRights(await loadRights(v).catch(() => NO_RIGHTS));
     } catch (e) {
       ctxRef.current.error(errorMessage(e));
     } finally {
@@ -210,13 +219,12 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
   }, []);
 
   useEffect(() => { void load(); }, [load]);
-  // Les icônes des sites qui manquent (l'application, si on l'a permis) :
+  // Les icônes des sites qui manquent (si on l'a permis sur cet appareil) :
   // en fond, après chaque lecture ; rien à refaire quand tout est là.
   useEffect(() => {
-    const bridge = siteFetchBridge();
-    if (!bridge || !items || !localSiteIcons.enabled() || !canWrite(vault.role) || emergency || ctx.session.offline || problems.length) return;
+    if (!items || !localSiteIcons.enabled() || !canWrite(vault.role) || emergency || ctx.session.offline || problems.length) return;
     const targets = items.filter((i): i is DecodedItem & { ok: true } => i.ok && i.payload.kind === "login").map((item) => ({ vault, item }));
-    void fillMissingIcons(targets, (site) => fetchSiteIcon(site, bridge.fetch, renderIcon), localSiteIcons.tried).then((n) => { if (n) void load(); });
+    void siteIconSource().then((source) => source && fillMissingIcons(targets, source, localSiteIcons.tried)).then((n) => { if (n) void load(); });
   }, [items]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Le serveur dit que le vault a changé : on recharge, sauf au milieu d'une
@@ -445,6 +453,10 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
   const otherWritable = ctx.session.vaults.filter((v) => v.id !== vault.id && canWrite(v.role));
   const selectedGroupId = current?.ok && current.payload.kind === "group" ? current.id : current?.ok && "groupId" in payloadEntity(current.payload) ? (payloadEntity(current.payload).groupId as string | null) : null;
   const isSecretItem = current?.ok && isSecret(current.payload);
+  const itemWritable = !!current && canEdit(current.id);
+  const manage = canManage(vault.role) && !emergency && problems.length === 0;
+  const [rightsOpen, setRightsOpen] = useState(false);
+  const closeRights = useCallback(() => setRightsOpen(false), []);
 
   // ─── Clavier (« ? » pour la liste) ───────────────────────────────────────
   const shortcutsRef = useRef<(e: KeyboardEvent) => void>(() => {});
@@ -465,9 +477,9 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
       case "c": copy(primarySecret(payload), true); break;
       case "u": copy(primaryUser(payload)); break;
       case "h": if (!emergency) guarded(() => setHistory(true)); break;
-      case "e": if (writable) guarded(() => setMode({ kind: "edit" })); break;
-      case "f": if (writable && isSecretItem) { e.preventDefault(); void toggleFavorite(); } break;
-      case "Delete": if (writable) { e.preventDefault(); setConfirmDelete(true); } break;
+      case "e": if (current && canEdit(current.id)) guarded(() => setMode({ kind: "edit" })); break;
+      case "f": if (current && canEdit(current.id) && isSecretItem) { e.preventDefault(); void toggleFavorite(); } break;
+      case "Delete": if (current && canEdit(current.id)) { e.preventDefault(); setConfirmDelete(true); } break;
     }
   };
   useEffect(() => {
@@ -781,7 +793,7 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
                 {!emergency && isSecretItem && supports("createSend") && (
                   <button onClick={() => guard(() => setSharing(true))} className="btn btn-secondary" title={t("Partager par lien : une copie chiffrée, qui expire")}><IconLink size={14} /> <span className="max-sm:hidden">{t("Partager")}</span></button>
                 )}
-                {writable && current.ok && <button onClick={() => guard(() => setMode({ kind: "edit" }))} className="btn btn-secondary"><IconEdit size={14} /> <span className="max-sm:hidden">{t("Modifier")}</span></button>}
+                {itemWritable && current.ok && <button onClick={() => guard(() => setMode({ kind: "edit" }))} className="btn btn-secondary"><IconEdit size={14} /> <span className="max-sm:hidden">{t("Modifier")}</span></button>}
                 <Dropdown
                   label={t("Plus d'actions")}
                   className="w-60"
@@ -793,7 +805,7 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
                       {writable && current.ok && current.payload.kind !== "group" && (
                         <button role="menuitem" className="menu-item" onClick={() => { close(); const p = current.payload; guard(() => setMode({ kind: "new", itemKind: p.kind, draft: duplicateOf(p) })); }}><IconCopy size={14} /> {t("Dupliquer")}</button>
                       )}
-                      {writable && current.ok && otherWritable.map((v) => (
+                      {itemWritable && current.ok && otherWritable.map((v) => (
                         <button key={v.id} role="menuitem" className="menu-item" onClick={() => { close(); setMoveTo(v); }}>
                           <span className="vdot" style={{ background: vaultColor(v.id, v.kind === "personal", colors) }} />
                           <span className="min-w-0 flex-1 truncate">{t("Déplacer vers")} {v.name}</span>
@@ -805,7 +817,10 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
                           <span className="min-w-0 flex-1 truncate">{t("Copier vers")} {v.name}</span>
                         </button>
                       ))}
-                      {writable && <><div className="menu-sep" /><button role="menuitem" className="menu-item text-[var(--c-danger-text)]" onClick={() => { close(); setConfirmDelete(true); }}><IconTrash size={14} /> {t("Supprimer")}<span className="flex-1" />{!touch && <span className="kbd">{t("Suppr")}</span>}</button></>}
+                      {manage && current.ok && vault.kind === "shared" && supports("vaultRules") && (
+                        <button role="menuitem" className="menu-item" onClick={() => { close(); setRightsOpen(true); }}><IconUsers size={14} /> {t("Droits…")}</button>
+                      )}
+                      {itemWritable && <><div className="menu-sep" /><button role="menuitem" className="menu-item text-[var(--c-danger-text)]" onClick={() => { close(); setConfirmDelete(true); }}><IconTrash size={14} /> {t("Supprimer")}<span className="flex-1" />{!touch && <span className="kbd">{t("Suppr")}</span>}</button></>}
                     </>
                   )}
                 </Dropdown>
@@ -813,7 +828,7 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
               <div className="sidebar-scroll min-h-0 flex-1 overflow-y-auto px-8 pb-10 pt-7 max-md:px-4 max-md:pt-5">
                 <div className="flex max-w-[1180px] flex-col gap-6">
                   {alerts.has(current.id) && <p className="callout callout-danger">{capitalize(alerts.get(current.id)!)} {t(": ne vous y fiez pas avant de l'avoir vérifié.")}</p>}
-                  {current.ok && items && <AccountCallout vault={vault} item={current} items={items} accounts={index.accounts} writable={writable && !emergency && !ctx.session.offline} notify={ctx.notify} error={ctx.error} onChanged={() => void load()} />}
+                  {current.ok && items && <AccountCallout vault={vault} item={current} items={items} accounts={index.accounts} writable={itemWritable && !ctx.session.offline} notify={ctx.notify} error={ctx.error} onChanged={() => void load()} />}
                   {current.ok ? (
                     <>
                       {/* Mobile (maquette `MFiche`) : centré, la tuile en grand. */}
@@ -822,14 +837,14 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
                         <div className="flex min-w-0 flex-1 flex-col gap-1 max-md:w-full max-md:items-center">
                           <div className="flex min-w-0 items-center gap-1.5 max-md:max-w-full">
                             <h2 className="min-w-0 truncate text-[24px] font-semibold tracking-[-0.02em] text-[var(--c-text)] max-md:line-clamp-2 max-md:whitespace-normal" title={payloadName(current.payload)}>{payloadName(current.payload) || t("(sans nom)")}</h2>
-                            {writable && isSecretItem && (() => {
+                            {itemWritable && isSecretItem && (() => {
                               const fav = !!(payloadEntity(current.payload).favorite);
                               return <button onClick={() => void toggleFavorite()} aria-pressed={fav} className="btn btn-ghost btn-icon shrink-0" style={{ color: fav ? "#f5c04a" : undefined }} title={fav ? t("Retirer des épinglés") : t("Épingler")} aria-label={fav ? t("Retirer des épinglés") : t("Épingler")}><IconStar size={17} filled={fav} /></button>;
                             })()}
                           </div>
                           <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-[var(--c-text-muted)] max-md:justify-center max-md:text-[14px]">
                             {current.payload.kind === "login" && current.payload.login.uris[0]?.uri && <><a href={current.payload.login.uris[0].uri} target="_blank" rel="noopener noreferrer" className="max-w-[260px] truncate">{uriHost(current.payload.login.uris[0].uri)}</a><span>·</span></>}
-                            <span>{capitalize(KIND_LABELS[current.payload.kind])}</span>
+                            <span>{capitalize(KIND_LABELS[current.payload.kind])}</span>{(rights.rules.get(current.id)?.length ?? 0) > 0 && <><span>·</span><span className="tag" title={itemWritable ? t("Des règles changent qui peut modifier cet élément.") : t("Les droits de cet élément ne vous permettent pas de le modifier.")}>{itemWritable ? t("droits particuliers") : t("lecture seule pour vous")}</span></>}
                             <span>·</span>
                             <span title={t("{0} · révision {1}", formatWhen(current.updatedAt), current.revision)}>{t("Modifié")} {formatAgo(current.updatedAt)}</span>
                           </p>
@@ -864,7 +879,7 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
                         <div className="flex min-w-0 flex-col gap-6">
                           <ItemView payload={current.payload} index={index} withoutOrganisation />
                           {isSecret(current.payload) && (
-                            <AttachmentsPanel key={current.id} vault={vault} item={current} writable={writable} offline={!!ctx.session.offline} session={ctx.session} onChanged={() => void load()} notify={ctx.notify} error={ctx.error} />
+                            <AttachmentsPanel key={current.id} vault={vault} item={current} writable={itemWritable} offline={!!ctx.session.offline} session={ctx.session} onChanged={() => void load()} notify={ctx.notify} error={ctx.error} />
                           )}
                         </div>
                         <ItemAside vault={vault} item={current} index={index} all={everything} onHistory={emergency ? undefined : () => guard(() => setHistory(true))} />
@@ -913,6 +928,17 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
         />
       )}
       {help && <ShortcutsHelp onClose={closeHelp} />}
+      {rightsOpen && current?.ok && (
+        <RightsDialog
+          vault={vault}
+          itemId={current.id}
+          itemName={payloadName(current.payload)}
+          rights={rights}
+          onClose={closeRights}
+          onSaved={(msg) => { setRightsOpen(false); ctx.notify(msg); void load(); }}
+          onError={ctx.error}
+        />
+      )}
       {merging.dialog}
       {sharing && current?.ok && isSecret(current.payload) && <ShareLinkDialog session={ctx.session} item={current.payload} onClose={closeSharing} />}
       {history && current && (
@@ -920,7 +946,7 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
           vault={vault}
           item={current}
           index={index}
-          writable={writable}
+          writable={!!current && canEdit(current.id)}
           onClose={closeHistory}
           onRestored={() => { setHistory(false); ctx.notify(t("Version restaurée.")); void load(); }}
         />

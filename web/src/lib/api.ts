@@ -2,7 +2,7 @@
  * `core/src/guivault/client.rs` dans Guiterm. Une méthode par route ; les
  * blobs restent en base64, c'est `session.ts` qui chiffre et déchiffre. */
 import type { TwoFactorSite } from "./types";
-import type { AccountPasskey, AdminOverview, AdminUserInfo, AuditEntry, BackupsStatus, EmergencyGrant, EmergencyOverview, EmergencyVault, HealthResponse, ImportItemsRequest, Invitation, Item, ItemVersion, ItemsPage, KdfParams, ManifestWrite, LoginResponse, PasskeyLoginOptions, PasskeyRegistrationOptions, PreloginResponse, SecondFactorOptions, Role, SendContent, SendInfo, SendPassword, SendSummary, RegistrationInvite, ServerAttachment, ServerEvent, Session, SyncResponse, TokenPair, TotpChallenge, TrashedItem, UserLookupResponse, UserProfile, UserSettings, Vault, VaultManifest, VaultMember } from "./types";
+import type { AccountPasskey, AdminOverview, AdminUserInfo, AuditEntry, BackupsStatus, EmergencyGrant, EmergencyOverview, EmergencyVault, HealthResponse, ImportItemsRequest, Invitation, Item, ItemVersion, ItemsPage, KdfParams, ManifestWrite, LoginResponse, PasskeyLoginOptions, PasskeyRegistrationOptions, PreloginResponse, SecondFactorOptions, Role, SendContent, SendInfo, SendPassword, SendSummary, RegistrationInvite, ServerAttachment, ServerEvent, Session, SyncResponse, TokenPair, TotpChallenge, TrashedItem, UserLookupResponse, UserProfile, UserSettings, ItemRule, ItemRulesRow, Vault, VaultGroupRow, VaultManifest, VaultMember } from "./types";
 import { t } from "./i18n";
 import { errorText } from "./errorText";
 
@@ -281,7 +281,7 @@ function httpTransport(conn: Connection) {
     renameVault: (id: string, name_enc: string) => authed<Vault>("PATCH", `/vaults/${id}`, { name_enc }),
     deleteVault: (id: string) => authed<void>("DELETE", `/vaults/${id}`),
     leaveVault: (id: string) => authed<void>("POST", `/vaults/${id}/leave`),
-    rotateVaultKey: (id: string, req: { name_enc: string; members: { user_id: string; wrapped_vault_key: string }[]; items: { id: string; ciphertext: string }[]; versions: { item_id: string; revision: number; ciphertext: string }[]; emergency?: { grant_id: string; wrapped_vault_key: string }[]; manifest?: string; base_revision: number }) =>
+    rotateVaultKey: (id: string, req: { name_enc: string; members: { user_id: string; wrapped_vault_key: string }[]; items: { id: string; ciphertext: string }[]; versions: { item_id: string; revision: number; ciphertext: string }[]; emergency?: { grant_id: string; wrapped_vault_key: string }[]; manifest?: string; groups?: { id: string; name_enc: string }[]; base_revision: number }) =>
       authed<Vault>("POST", `/vaults/${id}/rotate-key`, req),
     vaultAudit: (id: string, limit = 100) => authed<AuditEntry[]>("GET", `/vaults/${id}/audit?limit=${limit}`),
 
@@ -290,6 +290,13 @@ function httpTransport(conn: Connection) {
     updateMember: (vault: string, user: string, role: Role) => authed<void>("PATCH", `/vaults/${vault}/members/${user}`, { role }),
     removeMember: (vault: string, user: string) => authed<void>("DELETE", `/vaults/${vault}/members/${user}`),
     transferOwnership: (vault: string, user: string) => authed<void>("POST", `/vaults/${vault}/members/${user}/transfer`),
+
+    // ── Groupes du vault (`docs/DROITS.md`) ──
+    vaultGroups: (vault: string) => authed<VaultGroupRow[]>("GET", `/vaults/${vault}/groups`),
+    putVaultGroup: (vault: string, id: string, req: { name_enc: string; members: string[] }) => authed<VaultGroupRow>("PUT", `/vaults/${vault}/groups/${id}`, req),
+    deleteVaultGroup: (vault: string, id: string) => authed<void>("DELETE", `/vaults/${vault}/groups/${id}`),
+    vaultRules: (vault: string) => authed<ItemRulesRow[]>("GET", `/vaults/${vault}/rules`),
+    putItemRules: (vault: string, item: string, rules: ItemRule[]) => authed<ItemRulesRow>("PUT", `/vaults/${vault}/items/${item}/rules`, { rules }),
 
     // ── Invitations ──
     invite: (vault: string, req: { email: string; role: Role; wrapped_vault_key?: string }) => authed<Invitation>("POST", `/vaults/${vault}/invitations`, req),
@@ -344,6 +351,7 @@ function httpTransport(conn: Connection) {
     // ── Rapport de santé (relais du serveur) ──
     /** Les suffixes HIBP sous un préfixe de 5 caractères du SHA-1. */
     pwnedRange: (prefix: string) => authedText(`/lookups/pwned-passwords/${prefix}`),
+    siteIcon: (url: string) => authedBytes("GET", `/lookups/site-icon?url=${q(url)}`),
     twoFactorDirectory: () => authed<TwoFactorSite[]>("GET", "/lookups/2fa-directory"),
 
     // ── Accès d'urgence ──

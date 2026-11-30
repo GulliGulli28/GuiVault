@@ -22,6 +22,7 @@ export type Route =
   | { page: "totp" }
   | { page: "sends" }
   | { page: "health" }
+  | { page: "tag"; tag: string }
   /** Administration du serveur (comptes, inscriptions) : administrateurs. */
   | { page: "admin" }
   /** Un lien de partage reçu : public, hors session. */
@@ -48,6 +49,13 @@ export function parseRoute(hash: string): Route {
   if (parts[0] === "totp") return { page: "totp" };
   if (parts[0] === "sends") return { page: "sends" };
   if (parts[0] === "health") return { page: "health" };
+  if (parts[0] === "tag" && parts[1]) {
+    try {
+      return { page: "tag", tag: decodeURIComponent(parts.slice(1).join("/")) };
+    } catch {
+      return { page: "home" };
+    }
+  }
   if (parts[0] === "admin") return { page: "admin" };
   if (parts[0] === "send" && parts[1]) return { page: "send", id: parts[1], secret: parts[2] ?? "" };
   return { page: "home" };
@@ -67,6 +75,7 @@ export function routeHash(r: Route): string {
     case "totp": return "#/totp";
     case "sends": return "#/sends";
     case "health": return "#/health";
+    case "tag": return `#/tag/${encodeURIComponent(r.tag)}`;
     case "admin": return "#/admin";
     case "send": return `#/send/${r.id}/${r.secret}`;
   }

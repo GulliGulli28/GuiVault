@@ -434,9 +434,15 @@ scenario("compte enregistré : un identifiant le reprend et suit son mot de pass
   await (await b.$("//button[@role='menuitem'][normalize-space()='Identifiant']")).click();
   await waitText(b, "Nouvel identifiant");
   await fillField(b, "Nom", "Wiki e2e");
-  const pick = await b.$("//label[span[normalize-space()='Compte']]//select");
-  await pick.waitForDisplayed({ timeout: 10_000, timeoutMsg: "choix du compte absent du formulaire d'identifiant" });
-  await pick.selectByVisibleText("LDAP e2e — jdupont-e2e");
+  const pick = await b.$('button[aria-label="Reprendre un compte enregistré"]');
+  await pick.waitForExist({ timeout: 10_000, timeoutMsg: "bouton « compte » absent à côté du champ Utilisateur" });
+  // Au bord de la fenêtre, WebKitWebDriver ne le juge pas « cliquable » : le
+  // clic de la page fait la même chose.
+  await b.execute((el) => el.click(), pick);
+  const choice = await b.$("//button[@role='menuitemradio'][.//span[normalize-space()='LDAP e2e']]");
+  await choice.waitForExist({ timeout: 10_000, timeoutMsg: "le compte « LDAP e2e » n'est pas proposé" });
+  await b.execute((el) => el.click(), choice);
+  await waitText(b, "Compte « LDAP e2e »");
   await click(b, "Enregistrer");
   await waitText(b, "« Wiki e2e » enregistré.");
   await waitText(b, "jdupont-e2e");

@@ -68,6 +68,8 @@ impl TestServer {
             passkeys: None,
             health_lookups: false,
             hibp_url: String::new(),
+            site_icons: false,
+            site_icons_private: false,
             twofa_directory_url: String::new(),
             allowed_ips: Default::default(),
             admin_allowed_ips: Default::default(),
@@ -895,6 +897,7 @@ async fn shared_vault_invite_existing_user_roles_and_rotation() {
         versions: None,
         emergency: None,
         manifest: None,
+        groups: None,
         base_revision: current.revision,
     };
     // Un item manquant → refus.
@@ -1860,6 +1863,7 @@ async fn item_history_trash_restore_and_rotation() {
             versions,
             emergency: None,
             manifest: None,
+            groups: None,
             base_revision: base,
         };
     let new_key = gc::SymmetricKey::random();
@@ -2431,6 +2435,17 @@ async fn rotate_as_owner(
     new_key: gc::SymmetricKey,
     emergency: Option<Vec<RotatedEmergencyKey>>,
 ) -> reqwest::Response {
+    rotate_as_owner_with_groups(owner, vault_id, name, new_key, emergency, None).await
+}
+
+async fn rotate_as_owner_with_groups(
+    owner: &User,
+    vault_id: Uuid,
+    name: &str,
+    new_key: gc::SymmetricKey,
+    emergency: Option<Vec<RotatedEmergencyKey>>,
+    groups: Option<Vec<RotatedGroupName>>,
+) -> reqwest::Response {
     let cur: Vault = owner.get(&format!("/vaults/{vault_id}")).await;
     let page: ItemsPage = owner.get(&format!("/vaults/{vault_id}/items")).await;
     let versions: Vec<ItemVersion> = owner.get(&format!("/vaults/{vault_id}/versions")).await;
@@ -2475,6 +2490,7 @@ async fn rotate_as_owner(
         ),
         emergency,
         manifest: None,
+        groups,
         base_revision: cur.revision,
     };
     owner
@@ -4530,6 +4546,7 @@ async fn vault_manifest_is_written_with_every_change_and_catches_a_lying_server(
         versions: None,
         emergency: None,
         manifest,
+        groups: None,
         base_revision: current.revision,
     };
     let body = status!(
@@ -5667,4 +5684,546 @@ async fn travel_mode_keeps_only_the_vaults_marked_safe() {
         StatusCode::OK
     );
     server.stop().await;
+}
+
+// ─── Groupes d'un vault ─────────────────────────────────────────────────────
+
+fn group_name(key: &gc::SymmetricKey, vault: Uuid, group: Uuid, name: &str) -> Vec<u8> {
+    gc::seal_item(
+        key,
+        &vault.to_string(),
+        &group.to_string(),
+        gc::GROUP_NAME_TYPE,
+        name.as_bytes(),
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn vault_groups_are_set_by_admins_and_follow_membership_and_rotation() {
+    let Some(server) = TestServer::start(RegistrationMode::Open).await else {
+        return;
+    };
+    let alice = User::register(&server, "alice@t.io", "pw-alice").await;
+    let bob = User::register(&server, "bob@t.io", "pw-bob").await;
+    let carol = User::register(&server, "carol@t.io", "pw-carol").await;
+    let dave = User::register(&server, "dave@t.io", "pw-dave").await;
+    let (vault, key) = alice.create_vault("Infra").await;
+    add_member(&alice, &vault, &key, &bob, Role::Reader).await;
+    add_member(&alice, &vault, &key, &carol, Role::Writer).await;
+    let gid = Uuid::new_v4();
+    let path = format!("/vaults/{}/groups/{gid}", vault.id);
+    let put = |u: &User, name: Vec<u8>, members: Vec<Uuid>| {
+        u.req(reqwest::Method::PUT, &path)
+            .json(&PutVaultGroupRequest {
+                name_enc: name,
+                members,
+            })
+            .send()
+    };
+
+    // Un admin crée le groupe ; tout membre le lit, nom scellé sous la clé.
+    let body = status!(
+        put(
+            &alice,
+            group_name(&key, vault.id, gid, "Admins système"),
+            vec![bob.profile.id, carol.profile.id]
+        )
+        .await
+        .unwrap(),
+        StatusCode::OK
+    );
+    let group: VaultGroup = serde_json::from_str(&body).unwrap();
+    assert_eq!(group.members.len(), 2);
+    let seen: Vec<VaultGroup> = bob.get(&format!("/vaults/{}/groups", vault.id)).await;
+    assert_eq!(seen.len(), 1);
+    let name = gc::open_item(
+        &key,
+        &vault.id.to_string(),
+        &gid.to_string(),
+        gc::GROUP_NAME_TYPE,
+        seen[0].name_enc.as_ref().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(name, "Admins système".as_bytes());
+
+    // Un éditeur ne touche pas aux groupes ; un étranger n'entre pas dans un
+    // groupe ; le vault personnel n'en a pas.
+    status!(
+        put(&carol, group_name(&key, vault.id, gid, "x"), vec![]).await.unwrap(),
+        StatusCode::FORBIDDEN
+    );
+    let body = status!(
+        put(&alice, group_name(&key, vault.id, gid, "Admins"), vec![dave.profile.id])
+            .await
+            .unwrap(),
+        StatusCode::BAD_REQUEST
+    );
+    assert!(body.contains("unknown_member"), "{body}");
+    let me: SyncResponse = alice.get("/sync").await;
+    let personal = me.vaults.iter().find(|v| v.kind == VaultKind::Personal).unwrap();
+    let body = status!(
+        alice
+            .req(reqwest::Method::PUT, &format!("/vaults/{}/groups/{gid}", personal.id))
+            .json(&PutVaultGroupRequest {
+                name_enc: group_name(&key, personal.id, gid, "x"),
+                members: vec![]
+            })
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::BAD_REQUEST
+    );
+    assert!(body.contains("personal_vault"), "{body}");
+    // Un nom de groupe ne passe pas pour un item.
+    let body = status!(
+        alice
+            .put_item(vault.id, &key, gid, gc::GROUP_NAME_TYPE, "Admins", None)
+            .await,
+        StatusCode::BAD_REQUEST
+    );
+    assert!(body.contains("invalid_item_type"), "{body}");
+
+    // Un membre retiré du vault quitte ses groupes.
+    status!(
+        alice
+            .req(
+                reqwest::Method::DELETE,
+                &format!("/vaults/{}/members/{}", vault.id, carol.profile.id)
+            )
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::NO_CONTENT
+    );
+    let seen: Vec<VaultGroup> = alice.get(&format!("/vaults/{}/groups", vault.id)).await;
+    assert_eq!(seen[0].members, vec![bob.profile.id]);
+
+    // Rotation (l'aide n'enveloppe que pour la propriétaire : Bob sort
+    // d'abord) : les noms suivent la clé — tous, ou effacés par un client
+    // qui ne connaît pas les groupes ; le groupe reste.
+    status!(
+        alice
+            .req(
+                reqwest::Method::DELETE,
+                &format!("/vaults/{}/members/{}", vault.id, bob.profile.id)
+            )
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::NO_CONTENT
+    );
+    let k2 = gc::SymmetricKey::random();
+    let body = status!(
+        rotate_as_owner_with_groups(&alice, vault.id, "Infra", k2.clone(), None, Some(vec![])).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert!(body.contains("incomplete_rotation"), "{body}");
+    let renamed = RotatedGroupName {
+        id: gid,
+        name_enc: group_name(&k2, vault.id, gid, "Admins système"),
+    };
+    status!(
+        rotate_as_owner_with_groups(&alice, vault.id, "Infra", k2.clone(), None, Some(vec![renamed])).await,
+        StatusCode::OK
+    );
+    let seen: Vec<VaultGroup> = alice.get(&format!("/vaults/{}/groups", vault.id)).await;
+    gc::open_item(
+        &k2,
+        &vault.id.to_string(),
+        &gid.to_string(),
+        gc::GROUP_NAME_TYPE,
+        seen[0].name_enc.as_ref().unwrap(),
+    )
+    .unwrap();
+    status!(
+        rotate_as_owner(&alice, vault.id, "Infra", gc::SymmetricKey::random(), None).await,
+        StatusCode::OK
+    );
+    let seen: Vec<VaultGroup> = alice.get(&format!("/vaults/{}/groups", vault.id)).await;
+    assert!(seen[0].name_enc.is_none());
+    assert!(seen[0].members.is_empty());
+
+    // Supprimé par un admin ; audité.
+    status!(
+        alice.req(reqwest::Method::DELETE, &path).send().await.unwrap(),
+        StatusCode::NO_CONTENT
+    );
+    let seen: Vec<VaultGroup> = alice.get(&format!("/vaults/{}/groups", vault.id)).await;
+    assert!(seen.is_empty());
+    let db = server.db().await;
+    let (n,): (i64,) = sqlx::query_as("SELECT count(*) FROM audit_log WHERE vault_id = $1 AND action LIKE 'group.%'")
+        .bind(vault.id)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(n, 2);
+}
+
+// ─── Icônes de sites (relais) ───────────────────────────────────────────────
+
+/// Un site sur ce poste : une page qui annonce son icône, l'icône, et une
+/// page « interne » qui ne doit jamais sortir du relais.
+async fn fake_site() -> String {
+    use axum::routing::get;
+    let png: &'static [u8] = b"\x89PNG\r\n\x1a\nfausse image";
+    let app = axum::Router::new()
+        .route(
+            "/",
+            get(|| async {
+                axum::response::Html(r#"<html><head><link rel="icon" sizes="64x64" href="/i.png"></head></html>"#)
+            }),
+        )
+        .route(
+            "/i.png",
+            get(move || async move { ([("content-type", "image/png")], png) }),
+        )
+        .route("/secret", get(|| async { "données internes" }))
+        .route("/redirige", get(|| async { axum::response::Redirect::temporary("/") }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn site_icons_are_relayed_as_images_only_and_never_from_private_addresses() {
+    let site = fake_site().await;
+    let icon = |server: &TestServer, token: String, url: String| {
+        let base = server.base.clone();
+        async move {
+            Client::new()
+                .get(format!("{base}/lookups/site-icon"))
+                .query(&[("url", url)])
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+
+    // Par défaut, une adresse privée (ici, la boucle locale) est refusée.
+    let Some(server) = TestServer::start_with(RegistrationMode::Open, |c| c.site_icons = true).await else {
+        return;
+    };
+    let alice = User::register(&server, "alice@t.io", "pw").await;
+    let body = status!(
+        icon(&server, alice.tokens.access_token.clone(), format!("{site}/")).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert!(body.contains("private_address"), "{body}");
+    let body = status!(
+        icon(&server, alice.tokens.access_token.clone(), "file:///etc/passwd".into()).await,
+        StatusCode::BAD_REQUEST
+    );
+    assert!(body.contains("invalid_url"), "{body}");
+    drop(server);
+
+    // Permis (sites internes) : l'icône, et rien d'autre qu'une image.
+    let Some(server) = TestServer::start_with(RegistrationMode::Open, |c| {
+        c.site_icons = true;
+        c.site_icons_private = true;
+    })
+    .await
+    else {
+        return;
+    };
+    let h: HealthResponse = Client::new()
+        .get(format!("{}/health", server.base))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(h.site_icons);
+    let alice = User::register(&server, "alice@t.io", "pw").await;
+    let res = icon(&server, alice.tokens.access_token.clone(), format!("{site}/redirige")).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-type"], "image/png");
+    assert!(res.bytes().await.unwrap().starts_with(b"\x89PNG"));
+    // Une page qui n'annonce rien et dont /favicon.ico manque : rien ne sort.
+    let body = status!(
+        icon(&server, alice.tokens.access_token.clone(), format!("{site}/secret")).await,
+        StatusCode::NOT_FOUND
+    );
+    assert!(body.contains("icon_not_found") && !body.contains("internes"), "{body}");
+    // Sans session : non.
+    let res = Client::new()
+        .get(format!("{}/lookups/site-icon?url={site}/", server.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+// ─── Droits d'écriture par élément ──────────────────────────────────────────
+
+#[tokio::test]
+async fn item_rules_grant_and_deny_writes_member_over_group_and_grant_over_deny() {
+    let Some(server) = TestServer::start(RegistrationMode::Open).await else {
+        return;
+    };
+    let alice = User::register(&server, "alice@t.io", "pw-alice").await;
+    let bob = User::register(&server, "bob@t.io", "pw-bob").await;
+    let carol = User::register(&server, "carol@t.io", "pw-carol").await;
+    let (vault, key) = alice.create_vault("Infra").await;
+    add_member(&alice, &vault, &key, &bob, Role::Reader).await;
+    add_member(&alice, &vault, &key, &carol, Role::Writer).await;
+    let item = Uuid::new_v4();
+    status!(
+        alice.put_item(vault.id, &key, item, "note", "procédure v1", None).await,
+        StatusCode::CREATED
+    );
+    async fn revision_of(u: &User, vault: Uuid, item: Uuid) -> i64 {
+        let page: ItemsPage = u.get(&format!("/vaults/{vault}/items")).await;
+        page.items.iter().find(|i| i.id == item).unwrap().revision
+    }
+    let vid = vault.id;
+    let rules = |u: &User, rules: Vec<ItemRule>| {
+        u.req(
+            reqwest::Method::PUT,
+            &format!("/vaults/{}/items/{item}/rules", vault.id),
+        )
+        .json(&PutItemRulesRequest { rules })
+        .send()
+    };
+    let gid = Uuid::new_v4();
+    status!(
+        alice
+            .req(reqwest::Method::PUT, &format!("/vaults/{}/groups/{gid}", vault.id))
+            .json(&PutVaultGroupRequest {
+                name_enc: group_name(&key, vault.id, gid, "Rédaction"),
+                members: vec![bob.profile.id, carol.profile.id]
+            })
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::OK
+    );
+
+    // Sans règle : le rôle (le lecteur, avec l'erreur de toujours).
+    let body = status!(
+        bob.put_item(
+            vault.id,
+            &key,
+            item,
+            "note",
+            "v2",
+            Some(revision_of(&bob, vid, item).await)
+        )
+        .await,
+        StatusCode::FORBIDDEN
+    );
+    assert!(body.contains("\"forbidden\""), "{body}");
+
+    // Le groupe reçoit l'écriture : le lecteur peut modifier cet élément.
+    status!(
+        rules(
+            &alice,
+            vec![ItemRule {
+                user_id: None,
+                group_id: Some(gid),
+                can_write: true
+            }]
+        )
+        .await
+        .unwrap(),
+        StatusCode::OK
+    );
+    status!(
+        bob.put_item(
+            vault.id,
+            &key,
+            item,
+            "note",
+            "v2 par bob",
+            Some(revision_of(&bob, vid, item).await)
+        )
+        .await,
+        StatusCode::OK
+    );
+
+    // Une règle qui nomme Carol (retrait) l'emporte sur l'accord de son
+    // groupe ; Bob garde l'accord.
+    status!(
+        rules(
+            &alice,
+            vec![
+                ItemRule {
+                    user_id: None,
+                    group_id: Some(gid),
+                    can_write: true
+                },
+                ItemRule {
+                    user_id: Some(carol.profile.id),
+                    group_id: None,
+                    can_write: false
+                },
+            ]
+        )
+        .await
+        .unwrap(),
+        StatusCode::OK
+    );
+    let body = status!(
+        carol
+            .put_item(
+                vault.id,
+                &key,
+                item,
+                "note",
+                "v3",
+                Some(revision_of(&carol, vid, item).await)
+            )
+            .await,
+        StatusCode::FORBIDDEN
+    );
+    assert!(body.contains("item_forbidden"), "{body}");
+    let del = carol
+        .req(reqwest::Method::DELETE, &format!("/vaults/{}/items/{item}", vault.id))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del.status(), StatusCode::FORBIDDEN);
+    status!(
+        bob.put_item(
+            vault.id,
+            &key,
+            item,
+            "note",
+            "v3 par bob",
+            Some(revision_of(&bob, vid, item).await)
+        )
+        .await,
+        StatusCode::OK
+    );
+
+    // Entre groupes, l'accord l'emporte sur le retrait.
+    let g2 = Uuid::new_v4();
+    status!(
+        alice
+            .req(reqwest::Method::PUT, &format!("/vaults/{}/groups/{g2}", vault.id))
+            .json(&PutVaultGroupRequest {
+                name_enc: group_name(&key, vault.id, g2, "Lecture"),
+                members: vec![bob.profile.id]
+            })
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::OK
+    );
+    status!(
+        rules(
+            &alice,
+            vec![
+                ItemRule {
+                    user_id: None,
+                    group_id: Some(gid),
+                    can_write: true
+                },
+                ItemRule {
+                    user_id: None,
+                    group_id: Some(g2),
+                    can_write: false
+                },
+            ]
+        )
+        .await
+        .unwrap(),
+        StatusCode::OK
+    );
+    status!(
+        bob.put_item(
+            vault.id,
+            &key,
+            item,
+            "note",
+            "v4 par bob",
+            Some(revision_of(&bob, vid, item).await)
+        )
+        .await,
+        StatusCode::OK
+    );
+
+    // Tout membre lit les règles ; seuls les admins les posent ; pas de
+    // règle pour un admin ni pour un inconnu ; l'admin écrit toujours.
+    let seen: Vec<ItemRules> = bob.get(&format!("/vaults/{}/rules", vault.id)).await;
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].rules.len(), 2);
+    status!(rules(&carol, vec![]).await.unwrap(), StatusCode::FORBIDDEN);
+    let body = status!(
+        rules(
+            &alice,
+            vec![ItemRule {
+                user_id: Some(alice.profile.id),
+                group_id: None,
+                can_write: false
+            }]
+        )
+        .await
+        .unwrap(),
+        StatusCode::BAD_REQUEST
+    );
+    assert!(body.contains("invalid_rule"), "{body}");
+    let body = status!(
+        rules(
+            &alice,
+            vec![ItemRule {
+                user_id: Some(Uuid::new_v4()),
+                group_id: None,
+                can_write: true
+            }]
+        )
+        .await
+        .unwrap(),
+        StatusCode::BAD_REQUEST
+    );
+    assert!(body.contains("unknown_member"), "{body}");
+    status!(
+        alice
+            .put_item(
+                vault.id,
+                &key,
+                item,
+                "note",
+                "v5 par alice",
+                Some(revision_of(&alice, vid, item).await)
+            )
+            .await,
+        StatusCode::OK
+    );
+
+    // Le groupe supprimé emporte ses règles ; sans règle, le rôle revient.
+    status!(
+        alice
+            .req(reqwest::Method::DELETE, &format!("/vaults/{}/groups/{gid}", vault.id))
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::NO_CONTENT
+    );
+    status!(
+        alice
+            .req(reqwest::Method::DELETE, &format!("/vaults/{}/groups/{g2}", vault.id))
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::NO_CONTENT
+    );
+    let seen: Vec<ItemRules> = bob.get(&format!("/vaults/{}/rules", vault.id)).await;
+    assert!(seen.is_empty());
+    status!(
+        carol
+            .put_item(
+                vault.id,
+                &key,
+                item,
+                "note",
+                "v6 par carol",
+                Some(revision_of(&carol, vid, item).await)
+            )
+            .await,
+        StatusCode::OK
+    );
 }

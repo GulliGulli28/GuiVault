@@ -15,6 +15,8 @@ Erreurs : `{ "code": "…", "message": "…" }` (+ champs selon le code, ex.
 `already_invited`, `not_pending`, `invitee_has_no_key`,
 `invitee_not_registered`, `totp_already_enabled`, `totp_not_setup`,
 `totp_not_enabled`, `invalid_code`, `challenge_expired`, `incomplete_rotation`, `unknown_member`,
+`unknown_group`, `too_many_groups`, `personal_vault`, `item_forbidden`, `invalid_rule`,
+`too_many_rules`, `site_icons_disabled`, `icon_not_found`, `private_address`, `invalid_url`,
 `unknown_item`, `unknown_grant`, `not_owner`, `send_unavailable`, `invalid_send_key`,
 `send_id_taken`, `send_too_large`, `too_many_sends`, `already_designated`,
 `already_accepted`, `not_accepted`, `already_requested`, `not_requested`,
@@ -103,7 +105,7 @@ Partout : `403 ip_not_allowed` si l'adresse du client n'est pas dans
 | `PATCH /vaults/{id}` | admin | `{ name_enc }` |
 | `DELETE /vaults/{id}` | owner | supprime tout (pas le personnel) |
 | `POST /vaults/{id}/leave` | membre non-owner | |
-| `POST /vaults/{id}/rotate-key` | admin | `RotateVaultKeyRequest` → `Vault` ; `versions` : l'historique et la corbeille re-chiffrés, **tous** (`GET /vaults/{id}/versions`), sinon `400 incomplete_rotation` — absent, ils sont effacés ; `emergency` (propriétaire seulement, sinon `400 not_owner`) : `[{ grant_id, wrapped_vault_key }]` pour **tous** les contacts d'urgence qui couvrent le vault — absent, leurs enveloppes sont marquées à renouveler (`has_key: false`) |
+| `POST /vaults/{id}/rotate-key` | admin | `RotateVaultKeyRequest` → `Vault` ; `versions` : l'historique et la corbeille re-chiffrés, **tous** (`GET /vaults/{id}/versions`), sinon `400 incomplete_rotation` — absent, ils sont effacés ; `emergency` (propriétaire seulement, sinon `400 not_owner`) : `[{ grant_id, wrapped_vault_key }]` pour **tous** les contacts d'urgence qui couvrent le vault — absent, leurs enveloppes sont marquées à renouveler (`has_key: false`) ; `groups` : les noms des groupes re-scellés, **tous** (`400 incomplete_rotation`, `400 unknown_group`) — absent, les noms sont effacés (`name_enc: null`), groupes et membres gardés |
 | `GET /vaults/{id}/audit?limit=&before=` | admin | journal |
 
 ## Membres
@@ -115,6 +117,40 @@ Partout : `403 ip_not_allowed` si l'adresse du client n'est pas dans
 | `PATCH /vaults/{id}/members/{user_id}` | admin | `{ role }` |
 | `DELETE /vaults/{id}/members/{user_id}` | admin | (puis rotation conseillée) |
 | `POST /vaults/{id}/members/{user_id}/transfer` | owner | transfère la propriété (l'ancien propriétaire ne confie plus ce vault à ses contacts d'urgence) |
+
+## Groupes d'un vault
+
+Des membres d'un vault partagé réunis sous un nom, pour les droits par
+élément (`docs/DROITS.md`). Le nom est scellé sous la clé du vault (comme un
+item d'id celui du groupe et de type `vault-group`, type refusé pour un
+item) ; le serveur ne le lit pas.
+
+| | Rôle | |
+|---|---|---|
+| `GET /vaults/{id}/groups` | membre | `[VaultGroup]` : `{ id, name_enc, members: [user_id], updated_at }` ; `name_enc` est `null` après une rotation qui ne l'a pas re-scellé (à renommer) |
+| `PUT /vaults/{id}/groups/{group_id}` | admin | `{ name_enc, members }` → `VaultGroup` : crée ou réécrit le groupe, **tous** ses membres (membres du vault, sinon `400 unknown_member`) ; 200 groupes au plus (`400 too_many_groups`) ; pas dans le vault personnel (`400 personal_vault`). Audit `group.create` / `group.update` |
+| `DELETE /vaults/{id}/groups/{group_id}` | admin | audit `group.delete` |
+
+Un membre retiré du vault quitte ses groupes. Chaque changement envoie
+`membership_changed` aux membres du vault.
+
+## Droits d'écriture par élément
+
+Pour un membre ou un groupe, accorder (`can_write: true`) ou retirer
+(`false`) le droit de modifier un élément (`docs/DROITS.md`). Sans règle :
+le rôle. Admins et propriétaire ne sont jamais concernés. La règle qui
+nomme le membre l'emporte sur celles de ses groupes ; entre groupes,
+l'accord l'emporte. Toute écriture d'un item (`PUT`/`DELETE` d'un item,
+purge de la corbeille, pièces jointes) le vérifie : `403 item_forbidden`
+quand une règle refuse, `403 forbidden` quand c'est le rôle (sans règle).
+
+| | Rôle | |
+|---|---|---|
+| `GET /vaults/{id}/rules` | membre | `[ItemRules { item_id, rules: [ItemRule { user_id?, group_id?, can_write }] }]` |
+| `PUT /vaults/{id}/items/{item_id}/rules` | admin | `{ rules }` → `ItemRules` : remplace toutes les règles d'un item vivant (`404` sinon) ; un sujet par règle, membre ou groupe du vault (`400 unknown_member`, `400 unknown_group`), jamais un admin (`400 invalid_rule`) ; 500 au plus (`400 too_many_rules`). Audit `item.rules` ; `membership_changed` aux membres |
+
+Les règles ne suivent pas un élément déplacé vers un autre vault ; un
+membre qui quitte le vault, un groupe supprimé emportent les leurs.
 
 ## Invitations
 
@@ -217,6 +253,12 @@ pas.
 |---|---|
 | `GET /lookups/pwned-passwords/{prefix}` | authentifié ; `prefix` = les 5 premiers caractères hexadécimaux du SHA-1 d'un mot de passe (`400 invalid_prefix` sinon) → `text/plain`, la réponse « range » de Have I Been Pwned telle quelle (`SUFFIXE:NOMBRE` par ligne, avec remplissage : `Add-Padding`) — le client y cherche son suffixe |
 | `GET /lookups/2fa-directory` | authentifié → `[TwoFactorSite { name, domains, documentation? }]` : les sites qui acceptent un code TOTP (2fa.directory, gardée 24 h) |
+
+## Icônes de sites (relais)
+
+| | |
+|---|---|
+| `GET /lookups/site-icon?url=…` | authentifié → l'icône du site (page d'accueil, `<link rel="icon">`, `/favicon.ico`), en **octets d'image** reconnus à leur signature (PNG, ICO, GIF, JPEG, WebP), jamais une page. `400 invalid_url` (pas http(s)), `400 private_address` (adresse privée ou locale, sauf `GUIVAULT_SITE_ICONS_PRIVATE=true`), `404 icon_not_found`, `404 site_icons_disabled` (`GUIVAULT_SITE_ICONS=false`). `GET /health` dit `site_icons`. |
 
 ## Liens de partage
 

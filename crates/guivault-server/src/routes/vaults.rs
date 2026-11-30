@@ -417,6 +417,9 @@ pub async fn rotate_key(
     if let Some(m) = &req.manifest {
         validate::manifest(m, state.config.max_item_bytes)?;
     }
+    for g in req.groups.iter().flatten() {
+        validate::name_enc(&g.name_enc)?;
+    }
 
     let mut tx = state.db.begin().await?;
     let (revision,): (i64,) = sqlx::query_as("SELECT revision FROM vaults WHERE id = $1 FOR UPDATE")
@@ -542,6 +545,47 @@ pub async fn rotate_key(
                 .bind(&v.ciphertext)
                 .execute(&mut *tx)
                 .await?;
+            }
+        }
+    }
+
+    // Les noms des groupes suivent la clé : tous re-scellés, ou effacés si le
+    // client ne connaît pas les groupes (à renommer) — groupes et membres,
+    // eux, ne dépendent pas de la clé.
+    let groups: Vec<(Uuid,)> = sqlx::query_as("SELECT id FROM vault_groups WHERE vault_id = $1")
+        .bind(vault_id)
+        .fetch_all(&mut *tx)
+        .await?;
+    match &req.groups {
+        None => {
+            sqlx::query("UPDATE vault_groups SET name_enc = NULL, updated_at = now() WHERE vault_id = $1")
+                .bind(vault_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        Some(sent) => {
+            let mut expected: std::collections::HashSet<Uuid> = groups.into_iter().map(|(g,)| g).collect();
+            for g in sent {
+                if !expected.remove(&g.id) {
+                    return Err(AppError::bad_request(
+                        "unknown_group",
+                        format!("{} n'est pas un groupe du vault", g.id),
+                    ));
+                }
+                sqlx::query(
+                    "UPDATE vault_groups SET name_enc = $3, updated_at = now() WHERE vault_id = $1 AND id = $2",
+                )
+                .bind(vault_id)
+                .bind(g.id)
+                .bind(&g.name_enc)
+                .execute(&mut *tx)
+                .await?;
+            }
+            if !expected.is_empty() {
+                return Err(AppError::bad_request(
+                    "incomplete_rotation",
+                    "il manque le nom d'un groupe re-scellé",
+                ));
             }
         }
     }

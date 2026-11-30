@@ -666,6 +666,12 @@ pub fn open_item(
 
 /// Le nom d'un vault est lui aussi chiffré (sous la vault key) : le serveur ne
 /// sait pas qu'un vault s'appelle « Prod bancaire ».
+/// Le type sous lequel est scellé le nom d'un groupe du vault
+/// (`docs/DROITS.md`) : `seal_item(vault_key, vault_id, group_id, GROUP_NAME_TYPE, nom)`.
+/// Refusé comme type d'item, pour qu'un nom de groupe ne passe pas pour un
+/// item ni l'inverse.
+pub const GROUP_NAME_TYPE: &str = "vault-group";
+
 pub fn seal_vault_name(vault_key: &SymmetricKey, vault_id: &str, name: &str) -> Result<Vec<u8>, CryptoError> {
     seal(vault_key, name.as_bytes(), &item_aad(vault_id, "", "vault-name"))
 }

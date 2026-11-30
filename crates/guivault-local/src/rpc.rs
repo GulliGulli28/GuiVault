@@ -92,6 +92,7 @@ pub fn call(vault: &LocalVault, op: &str, args: &Value) -> Result<Value> {
             registration: RegistrationMode::Closed,
             send_max_days: 0,
             health_lookups: false,
+            site_icons: false,
             max_attachment_bytes: vault.options().max_attachment_bytes,
             passkeys: false,
             build_commit: None,

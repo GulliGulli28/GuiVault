@@ -18,6 +18,8 @@ export interface HealthResponse {
   send_max_days?: number;
   /** Le serveur relaie les recherches du rapport de santé (fuites, 2FA). */
   health_lookups?: boolean;
+  /** Le serveur relaie la récupération des icônes de sites. */
+  site_icons?: boolean;
   /** Taille maximale d'une pièce jointe, chiffrée ; 0 ou absent : désactivées. */
   max_attachment_bytes?: number;
   /** Le commit dont le serveur (et cette page) a été construit, s'il le sait. */
@@ -235,6 +237,28 @@ export interface VaultMember {
   fingerprint: string;
   role: Role;
   added_at: string;
+}
+
+/** Un groupe d'un vault partagé (`docs/DROITS.md`) : son nom scellé sous la
+ * clé du vault (`null` : à renommer après une rotation sans lui). */
+export interface VaultGroupRow {
+  id: string;
+  name_enc: string | null;
+  members: string[];
+  updated_at: string;
+}
+
+/** Une règle d'écriture sur un élément (`docs/DROITS.md`) : un membre
+ * (`user_id`) ou un groupe (`group_id`), accord ou retrait. */
+export interface ItemRule {
+  user_id?: string;
+  group_id?: string;
+  can_write: boolean;
+}
+
+export interface ItemRulesRow {
+  item_id: string;
+  rules: ItemRule[];
 }
 
 export type InvitationStatus = "pending" | "awaiting_key" | "accepted" | "declined" | "expired" | "revoked";
@@ -640,6 +664,9 @@ export interface SecretBase {
   fields?: CustomField[];
   /** Les pièces jointes (`lib/attachments.ts`, `docs/PIECES-JOINTES.md`). */
   attachments?: FileAttachment[];
+  /** Une icône choisie, comme celle d'un hôte : de la banque de Guiterm, ou
+   * l'id d'un item `icon` du vault. Passe avant l'icône du site. */
+  icon?: string;
   [extra: string]: unknown;
 }
 

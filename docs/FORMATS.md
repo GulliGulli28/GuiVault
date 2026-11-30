@@ -90,6 +90,7 @@ Accès d'urgence : même format 2 sous le contexte
 ```
 item      = seal(vault_key, JSON, "guivault/v1/item\0" ‖ vault_id ‖ "\0" ‖ item_id ‖ "\0" ‖ item_type)
 nom       = seal(vault_key, nom UTF-8, "guivault/v1/item\0" ‖ vault_id ‖ "\0" ‖ "\0" ‖ "vault-name")
+groupe    = seal(vault_key, nom UTF-8, "guivault/v1/item\0" ‖ vault_id ‖ "\0" ‖ group_id ‖ "\0" ‖ "vault-group")
 ```
 
 Le JSON d'un item : `{ "kind": <item_type>, <entité>: { "id": <item_id>, … } }`,

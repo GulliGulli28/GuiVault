@@ -13,10 +13,13 @@ import { FileButton, PasswordInput, formatWhen } from "../ui";
 import { Field, FormShell, useSeed } from "./common";
 import { AutoTypeFields } from "../AutoType";
 import { autoTypeBridge } from "../../lib/platform";
-import { SecretFooter, SecretHeader } from "./SecretBits";
-import { AccountSelect, LinkedCredentials } from "./AccountLink";
+import { useSiteIconSource } from "../SiteIconsSetting";
+import { errorMessage } from "../../lib/api";
+import { SecretFooter, SecretHeader, SecretIconField } from "./SecretBits";
+import { tileInitial } from "../../lib/tiles";
+import { AccountButton, LinkedAccount } from "./AccountLink";
 import { withAccount, withoutAccount } from "../../lib/accounts";
-import { siteOf } from "../../lib/siteIcon";
+import { renderIcon, siteOf } from "../../lib/siteIcon";
 import { t, translated } from "../../lib/i18n";
 
 const MATCH_LABELS: Record<UriMatch, string> = translated({ domain: "domaine", host: "hôte", startsWith: "commence par", exact: "exact", regex: "expression régulière", never: "jamais" });
@@ -65,7 +68,8 @@ export function LoginForm({ initial, index, defaultGroupId, onSave, onCancel }: 
     // Un mot de passe remplacé passe dans l'historique, borné aux dix
     // derniers — le format de Bitwarden, qu'on relit et réexporte.
     // Un autre site : son icône sera reprise (`lib/siteIcon.ts`).
-    if (initial && out.favicon && siteOf(initial) !== siteOf(out)) delete out.favicon;
+    // (Sauf une icône choisie pendant cette modification.)
+    if (initial && out.favicon && out.favicon === initial.favicon && siteOf(initial) !== siteOf(out)) delete out.favicon;
     // Relié avant : l'historique est celui du compte, pas de l'identifiant.
     if (initial && initial.password && initial.password !== out.password && !initial.accountId) {
       out.passwordHistory = [{ password: initial.password, changedAt: new Date().toISOString() }, ...login.passwordHistory].slice(0, PASSWORD_HISTORY_MAX);
@@ -78,12 +82,14 @@ export function LoginForm({ initial, index, defaultGroupId, onSave, onCancel }: 
   return (
     <FormShell title={initial ? t("Modifier « {0} »", initial.name) : t("Nouvel identifiant")} onSave={save} onCancel={onCancel} validate={() => (login.name.trim() ? login.totp && !totp ? t("Le secret TOTP ne se lit pas (URI otpauth:// ou base32 attendu).") : null : t("Le nom est obligatoire."))}>
       <SecretHeader value={login} onChange={setLogin} placeholder={t("GitHub, banque, Wi-Fi…")} />
-      <AccountSelect accounts={index.accounts} value={login.accountId ?? null} onChange={linkTo} />
-      {login.accountId ? <LinkedCredentials username={login.username} withPassword /> : (
+      {login.accountId ? <LinkedAccount accounts={index.accounts} value={login.accountId} username={login.username} onChange={linkTo} /> : (
         <>
-          <Field label={t("Utilisateur")}>
-            <input value={login.username} onChange={(e) => setLogin({ ...login, username: e.target.value })} autoComplete="off" className="input input-mono" />
-          </Field>
+          <div className="flex items-end gap-1.5">
+            <Field label={t("Utilisateur")} className="min-w-0 flex-1">
+              <input value={login.username} onChange={(e) => setLogin({ ...login, username: e.target.value })} autoComplete="off" className="input input-mono" />
+            </Field>
+            <AccountButton accounts={index.accounts} onChange={linkTo} />
+          </div>
           <div>
             <div className="flex items-end gap-1.5">
               <Field label={t("Mot de passe")} className="min-w-0 flex-1">
@@ -117,13 +123,11 @@ export function LoginForm({ initial, index, defaultGroupId, onSave, onCancel }: 
         </div>
       </Field>
 
-      {login.favicon && (
-        <div className="flex items-center gap-2 text-[12.5px] text-[var(--c-text-secondary)]">
-          <span className="tile tile-favicon" style={{ "--tile-size": "24px" } as React.CSSProperties}><img src={login.favicon} alt="" /></span>
-          <span className="min-w-0 flex-1">{t("Icône du site")}</span>
-          <button type="button" onClick={() => { const { favicon: _, ...rest } = login; setLogin(rest); }} className="btn btn-ghost btn-sm">{t("Retirer l'icône")}</button>
-        </div>
-      )}
+      <SiteIconField
+        login={login}
+        onChange={(favicon) => { const { favicon: _, ...rest } = login; setLogin(favicon ? { ...rest, favicon } : rest); }}
+        onIcon={(icon) => { const { icon: _, ...rest } = login; setLogin(icon ? { ...rest, icon } : rest); }}
+      />
 
       <Field label={t("Secret TOTP")} hint={t("Lien otpauth://, secret base32 ou image du QR code (Ctrl+V).")}>
         <input
@@ -156,7 +160,57 @@ export function LoginForm({ initial, index, defaultGroupId, onSave, onCancel }: 
       )}
 
       {autoTypeBridge() && <AutoTypeFields value={login.autoType} onChange={(autoType) => setLogin({ ...login, autoType })} />}
-      <SecretFooter value={login} onChange={setLogin} groups={index.groups} />
+      <SecretFooter value={login} onChange={setLogin} groups={index.groups} withoutIcon />
     </FormShell>
+  );
+}
+
+/** L'icône du site (`lib/siteIcon.ts`) : une image choisie (partout), ou
+ * demandée au site là où l'on sait le contacter (application, popup de
+ * l'extension) — le web ne le peut pas, et le serveur ne le fait jamais. */
+function SiteIconField({ login, onChange, onIcon }: { login: Login; onChange: (favicon: string | null) => void; onIcon: (icon: string | undefined) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const source = useSiteIconSource();
+  const site = siteOf(login);
+  const fromFile = async (file: File | undefined) => {
+    if (!file) return;
+    setError(null);
+    const icon = await renderIcon(new Uint8Array(await file.arrayBuffer()), file.type).catch(() => null);
+    if (icon) onChange(icon);
+    else setError(t("Image illisible, ou plus petite que 16 pixels."));
+  };
+  const fromSite = async () => {
+    if (!source || !site) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const icon = await source(site);
+      if (icon) onChange(icon);
+      else setError(t("Pas d'icône lisible sur {0}.", site));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Field group label={t("Icône")} hint={source === null ? t("Ce serveur ne récupère pas les icônes : une image à choisir, ou l'application ou l'extension GuiVault (réglage « Icônes des sites »).") : undefined}>
+      <SecretIconField
+        value={login.icon}
+        onChange={onIcon}
+        fallback={login.favicon ? <span className="flex h-full w-full items-center justify-center rounded-md bg-[#f4f5f7]"><img src={login.favicon} width={18} height={18} className="object-contain" alt="" /></span> : <span className="text-[12px] font-semibold">{tileInitial(login.name || "?")}</span>}
+      />
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <span className="text-[12.5px] text-[var(--c-text-muted)]">{login.icon ? t("Image du site, si l'icône est retirée :") : t("Image du site :")}</span>
+        {login.favicon
+          ? <span className="tile tile-favicon" style={{ "--tile-size": "28px" } as React.CSSProperties}><img src={login.favicon} alt={t("Icône du site")} /></span>
+          : <span className="text-[12.5px] text-[var(--c-text-faint)]">{t("aucune")}</span>}
+        {source && site && <button type="button" onClick={() => void fromSite()} disabled={busy} className="btn btn-secondary btn-sm">{busy ? t("Récupération…") : t("Récupérer depuis le site")}</button>}
+        <FileButton label={t("Choisir une image")} accept="image/*" onFile={(f) => void fromFile(f)} />
+        {login.favicon && <button type="button" onClick={() => onChange(null)} className="btn btn-ghost btn-sm">{t("Retirer l'image")}</button>}
+      </div>
+      {error && <p className="help-text text-[var(--c-danger)]">{error}</p>}
+    </Field>
   );
 }

@@ -5,8 +5,13 @@ import "../../src/fonts";
 import { loadLanguageSetting, setLanguageMirror, useLanguage } from "../../src/lib/i18n";
 import { installPreferences } from "../../src/lib/preferences";
 import { Popup } from "./Popup";
+import { setSiteFetchBridge } from "../../src/lib/platform";
+import { fetchLimited } from "./siteIcons";
 
 installPreferences();
+// « Récupérer depuis le site » dans le formulaire d'un identifiant : les
+// pages de l'extension ont ses permissions d'hôte (`siteIcons.ts`).
+setSiteFetchBridge({ fetch: fetchLimited });
 // La langue choisie ici vaut aussi pour le service worker et les scripts de
 // page, qui ne voient pas ce `localStorage` : recopiée dans
 // `chrome.storage.local`.

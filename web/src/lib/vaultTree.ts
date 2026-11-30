@@ -4,7 +4,8 @@ import { KIND_LABELS, type GuiVaultEntity, type GuiVaultEntityKind } from "./typ
  * L'arborescence du contenu d'un vault, préparée en une passe. Reprise de
  * `src/lib/vaultTree.ts` de Guiterm (même algorithme, mêmes lignes) pour
  * que le contenu d'un vault se lise pareil dans les deux interfaces. Deux
- * écarts : le seau « Icônes », et `search` dans `matches`.
+ * écarts : le seau « Icônes », et `search` et les étiquettes dans `matches`
+ * (`#prod` : une étiquette qui commence par « prod »).
  *
  * Le résultat est une **liste plate de lignes déjà ordonnées et indentées**,
  * comme les deux autres : le composant ne fait que la parcourir.
@@ -61,13 +62,18 @@ const BUCKETS: { kind: GuiVaultEntityKind; label: string }[] = [
   { kind: "icon", label: "Icônes" },
 ];
 
-/** Ce que le filtre compare — le nom, le chemin, le genre (« clé »). */
-function matches(e: GuiVaultEntity, terms: string[]): boolean {
+/** Ce que le filtre compare — le nom, le chemin, le genre (« clé »), et
+ * (en plus de Guiterm) `search`, la ligne secondaire, les étiquettes, et
+ * `extra` (le nom du vault, dans la recherche globale). Chaque mot doit
+ * s'y trouver ; `#mot` : une étiquette qui commence par lui. */
+export function matchesTerms(e: GuiVaultEntity, terms: string[], extra = ""): boolean {
   if (terms.length === 0) return true;
-  // `search` en plus de Guiterm : l'utilisateur ou le site d'un identifiant.
-  const haystack = `${e.name} ${e.path} ${KIND_LABELS[e.kind]} ${e.search ?? ""}`.toLowerCase();
-  return terms.every((t) => haystack.includes(t));
+  const tags = (e.tags ?? []).map((t) => t.toLowerCase());
+  const haystack = `${e.name} ${e.path} ${KIND_LABELS[e.kind]} ${e.search ?? ""} ${e.subtitle ?? ""} ${tags.join(" ")} ${extra}`.toLowerCase();
+  return terms.every((t) => (t.startsWith("#") && t.length > 1 ? tags.some((tag) => tag.startsWith(t.slice(1))) : haystack.includes(t)));
 }
+
+const matches = (e: GuiVaultEntity, terms: string[]) => matchesTerms(e, terms);
 
 const byName = (a: GuiVaultEntity, b: GuiVaultEntity) => a.name.localeCompare(b.name);
 

@@ -75,6 +75,10 @@ pub struct HealthResponse {
     /// qui proposent la 2FA) ; faux : désactivées (ou serveur plus ancien).
     #[serde(default)]
     pub health_lookups: bool,
+    /// Le serveur relaie la récupération des icônes de sites
+    /// (`GET /lookups/site-icon`) ; faux : désactivée (ou serveur plus ancien).
+    #[serde(default)]
+    pub site_icons: bool,
     /// Taille maximale d'une pièce jointe, chiffrée, en octets ; `0` :
     /// désactivées (ou serveur d'avant les pièces jointes).
     #[serde(default)]
@@ -609,6 +613,11 @@ pub struct RotateVaultKeyRequest {
     /// si le vault en a un (409 `manifest_required`).
     #[serde(default, skip_serializing_if = "Option::is_none", with = "b64::option")]
     pub manifest: Option<Vec<u8>>,
+    /// Les noms des groupes du vault, re-scellés sous la nouvelle clé :
+    /// **tous**, sinon 400 `incomplete_rotation`. Absent (client d'avant les
+    /// groupes) : groupes et membres gardés, noms effacés (à renommer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groups: Option<Vec<RotatedGroupName>>,
     /// Révision attendue du vault : refusé (409) si quelqu'un a écrit entre-temps.
     pub base_revision: i64,
 }
@@ -626,6 +635,63 @@ pub struct RotatedEmergencyKey {
     pub grant_id: Uuid,
     #[serde(with = "b64")]
     pub wrapped_vault_key: Vec<u8>,
+}
+
+/// Un groupe d'un vault partagé (`docs/DROITS.md`) : des membres du vault,
+/// que les règles d'un élément peuvent citer. Son nom est scellé sous la clé
+/// du vault (`seal_item(…, group_id, "vault-group", nom)`) ; `None` après une
+/// rotation faite par un client qui ne l'a pas re-scellé : à renommer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultGroup {
+    pub id: Uuid,
+    #[serde(default, with = "b64::option")]
+    pub name_enc: Option<Vec<u8>>,
+    pub members: Vec<Uuid>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Créer ou réécrire un groupe (admins) : son nom et **tous** ses membres.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PutVaultGroupRequest {
+    #[serde(with = "b64")]
+    pub name_enc: Vec<u8>,
+    pub members: Vec<Uuid>,
+}
+
+/// Une règle d'écriture sur un élément (`docs/DROITS.md`) : pour un membre
+/// (`user_id`) **ou** un groupe (`group_id`) du vault, accorder
+/// (`can_write: true`) ou retirer (`false`) le droit de le modifier. Sans
+/// règle, le rôle s'applique ; admins et propriétaire ne sont jamais
+/// concernés. La règle qui nomme le membre l'emporte sur celles de ses
+/// groupes ; entre groupes, l'accord l'emporte.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemRule {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<Uuid>,
+    pub can_write: bool,
+}
+
+/// Les règles d'un élément, telles que les sert `GET /vaults/{id}/rules`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItemRules {
+    pub item_id: Uuid,
+    pub rules: Vec<ItemRule>,
+}
+
+/// Remplacer **toutes** les règles d'un élément (admins) ; vide : le rôle.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PutItemRulesRequest {
+    pub rules: Vec<ItemRule>,
+}
+
+/// Le nom d'un groupe re-scellé sous la nouvelle clé d'une rotation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RotatedGroupName {
+    pub id: Uuid,
+    #[serde(with = "b64")]
+    pub name_enc: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

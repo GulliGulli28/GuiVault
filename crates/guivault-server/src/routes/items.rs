@@ -62,7 +62,8 @@ pub async fn put(
     Json(req): Json<PutItemRequest>,
 ) -> ApiResult<(StatusCode, Json<Item>)> {
     validate::item(&req.item_type, &req.ciphertext, state.config.max_item_bytes)?;
-    db::vault_with_role(&state.db, user.id, vault_id, Role::Writer).await?;
+    // Le rôle, puis les droits de l'élément (`docs/DROITS.md`).
+    db::require_item_write(&state.db, user.id, vault_id, item_id).await?;
 
     let mut tx = state.db.begin().await?;
     // Verrou sur la ligne du vault : sérialise les écrivains concurrents.
@@ -191,7 +192,7 @@ pub async fn delete(
     body: Option<Json<DeleteItemRequest>>,
 ) -> ApiResult<StatusCode> {
     let req = body.map(|Json(b)| b).unwrap_or_default();
-    db::vault_with_role(&state.db, user.id, vault_id, Role::Writer).await?;
+    db::require_item_write(&state.db, user.id, vault_id, item_id).await?;
     let mut tx = state.db.begin().await?;
     sqlx::query("SELECT 1 FROM vaults WHERE id = $1 FOR UPDATE")
         .bind(vault_id)

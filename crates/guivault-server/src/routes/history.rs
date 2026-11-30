@@ -113,7 +113,7 @@ pub async fn purge(
     ClientIp(ip): ClientIp,
     Path((vault_id, item_id)): Path<(Uuid, Uuid)>,
 ) -> ApiResult<StatusCode> {
-    db::vault_with_role(&state.db, user.id, vault_id, Role::Writer).await?;
+    db::require_item_write(&state.db, user.id, vault_id, item_id).await?;
     let mut tx = state.db.begin().await?;
     let res = sqlx::query(
         "DELETE FROM item_versions v USING items i

@@ -72,7 +72,7 @@ pub fn item(item_type: &str, ciphertext: &[u8], max: usize) -> Result<()> {
         && item_type
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.');
-    if !type_ok || item_type == guivault_crypto::MANIFEST_TYPE {
+    if !type_ok || item_type == guivault_crypto::MANIFEST_TYPE || item_type == guivault_crypto::GROUP_NAME_TYPE {
         return Err(Error::bad_request("invalid_item_type", "type d'item invalide"));
     }
     if ciphertext.len() <= MIN_SYM_BLOB {

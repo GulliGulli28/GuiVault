@@ -9,7 +9,7 @@ import { PasswordInput } from "../ui";
 import { Checkbox, Field, FormShell, GroupSelect, HostSelect, TagsInput, parsePort, useSeed } from "./common";
 import { t } from "../../lib/i18n";
 import { withAccount } from "../../lib/accounts";
-import { AccountSelect, LinkedCredentials } from "./AccountLink";
+import { AccountButton, LinkedAccount } from "./AccountLink";
 
 type AuthKind = "password" | "agent" | "keyboardInteractive" | "privateKey";
 
@@ -192,11 +192,13 @@ export function HostForm({ initial, index, defaultGroupId, onSave, onCancel, onA
       )}
       {kind === "k8sExec" && <p className="help-text -mt-1.5">{t("Authentifié par kubeconfig ; le pod se choisit à la connexion.")}</p>}
 
-      {showAuth && <AccountSelect accounts={index.accounts} value={accountId} onChange={linkTo} />}
-      {showAuth && accountId ? <LinkedCredentials username={username} usernameLabel={usernameLabel} withPassword={false} /> : (
-        <Field label={usernameLabel}>
-          <input value={username} onChange={(e) => setUsername(e.target.value)} className="input" />
-        </Field>
+      {showAuth && accountId ? <LinkedAccount accounts={index.accounts} value={accountId} username={username} usernameLabel={usernameLabel} withPassword={authKind === "password"} onChange={linkTo} /> : (
+        <div className="flex items-end gap-1.5">
+          <Field label={usernameLabel} className="min-w-0 flex-1">
+            <input value={username} onChange={(e) => setUsername(e.target.value)} className="input" />
+          </Field>
+          {showAuth && <AccountButton accounts={index.accounts} onChange={linkTo} />}
+        </div>
       )}
 
       {showAuth && (

@@ -17,6 +17,7 @@ import { InvitationsPage } from "./components/InvitationsPage";
 import { GeneratorPage } from "./components/GeneratorPanel";
 import { ToolsPage } from "./components/ToolsPage";
 import { TotpPage } from "./components/TotpPage";
+import { TagPage } from "./components/TagPage";
 import { TrashPage } from "./components/TrashPage";
 import { clearSearchCache, SearchPalette } from "./components/SearchPalette";
 import { RollbackBanner } from "./components/RollbackBanner";
@@ -357,6 +358,8 @@ export default function App({ Welcome = LoginScreen }: { Welcome?: ComponentType
         return <GeneratorPage />;
       case "totp":
         return <TotpPage ctx={ctx} />;
+      case "tag":
+        return <TagPage key={r.tag} ctx={ctx} tag={r.tag} />;
       case "sends":
         return <SendsPage ctx={ctx} />;
       case "health":

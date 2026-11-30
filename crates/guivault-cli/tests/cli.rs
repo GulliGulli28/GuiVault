@@ -59,6 +59,8 @@ impl Server {
             passkeys: None,
             health_lookups: false,
             hibp_url: String::new(),
+            site_icons: false,
+            site_icons_private: false,
             twofa_directory_url: String::new(),
             allowed_ips: Default::default(),
             admin_allowed_ips: Default::default(),

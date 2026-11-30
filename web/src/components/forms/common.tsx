@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { VaultIndex } from "../../lib/entities";
 import { groupPath } from "../../lib/entities";
-import type { Group, Payload } from "../../lib/types";
+import type { CustomIcon, Group, Payload } from "../../lib/types";
 import { Field } from "../ui";
 import { t } from "../../lib/i18n";
 
@@ -18,6 +18,10 @@ export interface DraftContextValue {
 }
 
 export const DraftContext = createContext<DraftContextValue>({});
+
+/** Les icônes du vault, pour le champ « Icône » des secrets (`SecretBits`) ;
+ * `onAddIcon` : en importer une (un item `icon` de plus). */
+export const IconsContext = createContext<{ customIcons: CustomIcon[]; onAddIcon?: (icon: CustomIcon) => Promise<void> }>({ customIcons: [] });
 
 /** Les valeurs de départ d'un formulaire : le brouillon s'il est du même
  * type, sinon l'élément modifié. `initial` garde son sens (titre

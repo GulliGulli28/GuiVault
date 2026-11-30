@@ -378,6 +378,19 @@ export function sealVaultName(vaultKey: Uint8Array, vaultId: string, name: strin
   return seal(vaultKey, utf8.encode(name), itemAad(vaultId, "", "vault-name"));
 }
 
+/** Le nom d'un groupe du vault (`GROUP_NAME_TYPE` côté Rust) : scellé
+ * comme un item d'id celui du groupe et de type `vault-group`, refusé comme
+ * type d'item. */
+export const GROUP_NAME_TYPE = "vault-group";
+
+export function sealGroupName(vaultKey: Uint8Array, vaultId: string, groupId: string, name: string): Uint8Array {
+  return seal(vaultKey, utf8.encode(name), itemAad(vaultId, groupId, GROUP_NAME_TYPE));
+}
+
+export function openGroupName(vaultKey: Uint8Array, vaultId: string, groupId: string, blob: Uint8Array): string {
+  return utf8.decode(open(vaultKey, blob, itemAad(vaultId, groupId, GROUP_NAME_TYPE)));
+}
+
 export function openVaultName(vaultKey: Uint8Array, vaultId: string, blob: Uint8Array): string {
   return utf8.decode(open(vaultKey, blob, itemAad(vaultId, "", "vault-name")));
 }

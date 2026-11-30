@@ -9,7 +9,7 @@ import { refreshVault, session } from "./vaultops";
 
 /** Une page ou une image, sans cookies ni référent, bornée en temps et en
  * taille. */
-async function fetchLimited(url: string): Promise<Fetched> {
+export async function fetchLimited(url: string): Promise<Fetched> {
   if (!/^https?:\/\//i.test(url)) throw new Error("adresse non http(s)");
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
