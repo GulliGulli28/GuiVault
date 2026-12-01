@@ -17,7 +17,7 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-FROM lukemathwalker/cargo-chef:latest-rust-1@sha256:5650c1203a4f2497c6268427c034efcb98f38ecbab86061b3d78d128aba43a1b AS chef
+FROM lukemathwalker/cargo-chef:latest-rust-1@sha256:edbf6876f6a78e921b94e65001cc494214bfb790f374c8bd7bc05de62f69258b AS chef
 WORKDIR /src
 
 FROM chef AS planner
@@ -34,7 +34,7 @@ COPY --from=web /web/dist ./web/dist
 ARG GUIVAULT_BUILD_COMMIT=
 RUN GUIVAULT_BUILD_COMMIT="${GUIVAULT_BUILD_COMMIT}" cargo build --release --locked -p guivault-server
 
-FROM debian:bookworm-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
