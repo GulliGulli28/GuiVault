@@ -3,7 +3,7 @@
 Rouvrir l'extension sans retaper le mot de passe maître, comme Bitwarden et
 1Password : un **code PIN** ou une **passkey** (Windows Hello, Touch ID,
 clé de sécurité). Code : `web/extension/src/Unlock.tsx` (écran et
-réglages), `unlock.ts` (WebAuthn, PIN), `store.ts` (`lock`, `locked`,
+réglages), `unlockFlow.ts` (WebAuthn, PIN), `store.ts` (`lock`, `locked`,
 `pin`), `web/src/lib/unlockKeys.ts` (les clés, testé), `resumeWithPassword`
 dans `session.ts` ; formats dans [`FORMATS.md`](FORMATS.md), « Autres
 blobs ».

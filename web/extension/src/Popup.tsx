@@ -37,7 +37,7 @@ import { loadOfflineCopy, refreshOfflineCopy, type OfflineCopy } from "../../src
 import { copyText, formatAgo, InfoTip, PasswordInput, SettingRow } from "../../src/components/ui";
 import { clearLocked, clearLockReason, loadLocked, lock, lockReason, loadItemsCache, loadPopupState, loadSession, loadSettings, parseOtpPatterns, POPUP_STATE_TTL_MS, saveItemsCache, savePopupState, saveSession, saveSettings, saveTokens, touchLock, type ItemsCache, type LockedSession, type LockReason, type PopupView, type Settings } from "./store";
 import { PinSettings, UnlockSettings, UnlockView } from "./Unlock";
-import { rearmPin } from "./unlock";
+import { rearmPin } from "./unlockFlow";
 import { closeDetached, detachedAction } from "./detached";
 import { deleteItem, saveLogin, savePayload } from "./vaultops";
 import type { FillTabReply, PopupToBackground } from "./messages";

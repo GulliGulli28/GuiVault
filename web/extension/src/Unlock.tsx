@@ -14,7 +14,7 @@ import { IconPasskey } from "../../src/components/secret-icons";
 import { locale, t } from "../../src/lib/i18n";
 import { findPasskeyUnlock, loadPinSetting, type LockedSession, type LockReason, type PasskeyUnlock } from "./store";
 import { inToolbarPopup, openDetached } from "./detached";
-import { enrollPasskey, extensionPasskeysSupported, forgetPasskey, hasPin, removePin, setPin as definePin, unlockWithPassword, unlockWithPasskey, unlockWithPin } from "./unlock";
+import { enrollPasskey, extensionPasskeysSupported, forgetPasskey, hasPin, removePin, setPin as definePin, unlockWithPassword, unlockWithPasskey, unlockWithPin } from "./unlockFlow";
 
 /** `auto` : la fenêtre détachée, ouverte pour la passkey, la demande tout de
  * suite (`detached.ts`). */
