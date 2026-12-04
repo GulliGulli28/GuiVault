@@ -1275,6 +1275,143 @@ async fn sessions_refresh_rotation_and_password_change() {
 }
 
 #[tokio::test]
+async fn session_pin_gives_its_share_for_five_tries_then_forgets_it() {
+    let Some(server) = TestServer::start(RegistrationMode::Open).await else {
+        return;
+    };
+    let alice = User::register(&server, "alice@t.io", "pw").await;
+    let laptop = User::login(&server, "alice@t.io", "pw").await.unwrap();
+    let db = server.db().await;
+    let pins = |session: &User| {
+        let req = session.req(reqwest::Method::POST, "/auth/sessions/current/pin/unlock");
+        move |verifier: [u8; 32]| {
+            req.json(&SessionPinUnlockRequest {
+                verifier: verifier.to_vec(),
+            })
+            .send()
+        }
+    };
+    let put = |session: &User, verifier: [u8; 32], share: [u8; 32]| {
+        session
+            .req(reqwest::Method::PUT, "/auth/sessions/current/pin")
+            .json(&SessionPinRequest {
+                verifier: verifier.to_vec(),
+                share: share.to_vec(),
+            })
+            .send()
+    };
+    let (good, bad, share) = ([1u8; 32], [2u8; 32], [7u8; 32]);
+
+    // Sans PIN : rien à rendre. Une taille fausse : refusée.
+    let body = status!(pins(&alice)(good).await.unwrap(), StatusCode::NOT_FOUND);
+    assert!(body.contains("no_pin"), "{body}");
+    status!(
+        alice
+            .req(reqwest::Method::PUT, "/auth/sessions/current/pin")
+            .json(&serde_json::json!({ "verifier": "AAAA", "share": "AAAA" }))
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::BAD_REQUEST
+    );
+
+    // Poser, ouvrir : la part revient telle quelle, le serveur ne garde que
+    // le SHA-256 du vérificateur.
+    status!(put(&alice, good, share).await.unwrap(), StatusCode::NO_CONTENT);
+    let got: SessionPinShare = pins(&alice)(good).await.unwrap().json().await.unwrap();
+    assert_eq!(got.share, share);
+    let (stored,): (Vec<u8>,) = sqlx::query_as("SELECT verifier_hash FROM session_pins")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(stored, gc::token_hash(&good));
+
+    // Une autre session du même compte n'a pas de part.
+    status!(pins(&laptop)(good).await.unwrap(), StatusCode::NOT_FOUND);
+
+    // Quatre erreurs, puis le bon PIN : le compteur repart de zéro.
+    for remaining in (1..=4).rev() {
+        let r = pins(&alice)(bad).await.unwrap();
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        let e: serde_json::Value = r.json().await.unwrap();
+        assert_eq!(e["code"], "invalid_pin");
+        assert_eq!(e["remaining"], remaining);
+    }
+    let got: SessionPinShare = pins(&alice)(good).await.unwrap().json().await.unwrap();
+    assert_eq!(got.share, share);
+    let (failed,): (i32,) = sqlx::query_as("SELECT failed_attempts FROM session_pins")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(failed, 0);
+
+    // Cinq erreurs : la part est effacée, le bon PIN n'y peut plus rien.
+    for _ in 0..4 {
+        status!(pins(&alice)(bad).await.unwrap(), StatusCode::FORBIDDEN);
+    }
+    let body = status!(pins(&alice)(bad).await.unwrap(), StatusCode::GONE);
+    assert!(body.contains("pin_locked"), "{body}");
+    status!(pins(&alice)(good).await.unwrap(), StatusCode::NOT_FOUND);
+    let audit: Vec<(String,)> =
+        sqlx::query_as("SELECT action FROM audit_log WHERE action LIKE 'session.pin%' ORDER BY id")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    let audit: Vec<&str> = audit.iter().map(|(a,)| a.as_str()).collect();
+    assert_eq!(audit.first(), Some(&"session.pin_set"));
+    assert_eq!(audit.iter().filter(|a| **a == "session.pin_failed").count(), 8);
+    assert_eq!(audit.last(), Some(&"session.pin_locked"));
+
+    // Retirer : idempotent.
+    status!(put(&alice, good, share).await.unwrap(), StatusCode::NO_CONTENT);
+    for _ in 0..2 {
+        status!(
+            alice
+                .req(reqwest::Method::DELETE, "/auth/sessions/current/pin")
+                .send()
+                .await
+                .unwrap(),
+            StatusCode::NO_CONTENT
+        );
+    }
+    status!(pins(&alice)(good).await.unwrap(), StatusCode::NOT_FOUND);
+
+    // Une session révoquée d'ailleurs, ou déconnectée, perd sa part.
+    status!(put(&laptop, good, share).await.unwrap(), StatusCode::NO_CONTENT);
+    let laptop_id = laptop
+        .get::<Vec<Session>>("/auth/sessions")
+        .await
+        .into_iter()
+        .find(|s| s.current)
+        .unwrap()
+        .id;
+    status!(
+        alice
+            .req(reqwest::Method::DELETE, &format!("/auth/sessions/{laptop_id}"))
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::NO_CONTENT
+    );
+    let (left,): (i64,) = sqlx::query_as("SELECT count(*) FROM session_pins")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "révoquée : part effacée");
+    status!(put(&alice, good, share).await.unwrap(), StatusCode::NO_CONTENT);
+    status!(
+        alice.req(reqwest::Method::POST, "/auth/logout").send().await.unwrap(),
+        StatusCode::NO_CONTENT
+    );
+    let (left,): (i64,) = sqlx::query_as("SELECT count(*) FROM session_pins")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "déconnectée : part effacée");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn auth_routes_are_rate_limited_per_ip() {
     let Some(server) = TestServer::start_with(RegistrationMode::Open, |c| {
         c.auth_rate_burst = 3;

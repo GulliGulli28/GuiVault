@@ -472,6 +472,33 @@ pub struct Session {
     pub current: bool,
 }
 
+/// `PUT /auth/sessions/current/pin` : le code PIN de l'extension, adossé au
+/// serveur (`docs/DEVERROUILLAGE.md`). `verifier` est dérivé du PIN par le
+/// client (le serveur n'en garde que le SHA-256) ; `share`, 32 octets tirés
+/// au hasard par le client, entre dans la clé qui scelle la user key — seul,
+/// il n'ouvre rien.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionPinRequest {
+    #[serde(with = "b64")]
+    pub verifier: Vec<u8>,
+    #[serde(with = "b64")]
+    pub share: Vec<u8>,
+}
+
+/// `POST /auth/sessions/current/pin/unlock`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionPinUnlockRequest {
+    #[serde(with = "b64")]
+    pub verifier: Vec<u8>,
+}
+
+/// La part du serveur, rendue contre le bon vérificateur.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionPinShare {
+    #[serde(with = "b64")]
+    pub share: Vec<u8>,
+}
+
 /// Clé publique d'un autre utilisateur, pour lui envelopper une clé de vault.
 /// Le client DOIT afficher `fingerprint` et demander une vérification hors
 /// bande avant le premier partage — voir `docs/SECURITY.md`.

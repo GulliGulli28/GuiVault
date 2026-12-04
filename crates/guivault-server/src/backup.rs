@@ -59,6 +59,7 @@ pub const TABLES: &[&str] = &[
     "attachment_chunks",
     "invitations",
     "sessions",
+    "session_pins",
     "user_totp",
     "user_recovery_codes",
     "passkeys",

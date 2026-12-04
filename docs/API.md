@@ -27,7 +27,7 @@ Erreurs : `{ "code": "…", "message": "…" }` (+ champs selon le code, ex.
 `manifest_conflict`, `manifest_too_large`, `attachments_disabled`, `attachment_too_large`,
 `attachment_exists`, `attachment_complete`, `attachment_incomplete`, `send_complete`,
 `send_incomplete`, `passkeys_disabled`, `invalid_challenge`, `invalid_passkey`,
-`passkey_exists`, `too_many_passkeys`, `security_key_only`, `no_security_key`, `security_key_required`, `last_security_key`, `item_exists`, `import_closed`, `import_too_large`, `invalid_*`, `internal`.
+`passkey_exists`, `too_many_passkeys`, `security_key_only`, `no_security_key`, `security_key_required`, `last_security_key`, `invalid_pin`, `pin_locked`, `no_pin`, `item_exists`, `import_closed`, `import_too_large`, `invalid_*`, `internal`.
 
 Partout : `403 ip_not_allowed` si l'adresse du client n'est pas dans
 `GUIVAULT_ALLOWED_IPS` (sauf `GET /health`).
@@ -58,6 +58,7 @@ Partout : `403 ip_not_allowed` si l'adresse du client n'est pas dans
 | `POST /auth/passkeys/login/start` | → `{ challenge_id, challenge, rp_id, prf_salt }` : un défi de connexion par passkey (cinq minutes, usage unique) ; `403 passkeys_disabled` sans `GUIVAULT_PUBLIC_URL`. Voir `docs/PASSKEYS.md` |
 | `POST /auth/passkeys/login` | `{ challenge_id, credential_id, client_data_json, authenticator_data, signature, device_name? }` → `PasskeyLoginResponse` : un `LoginResponse` et `passkey_user_key` (la user key sous la clé tirée de la PRF de la passkey). Signature WebAuthn vérifiée, utilisateur vérifié exigé ; pas de second facteur en plus. `400 invalid_challenge`, `401 invalid_credentials` (passkey inconnue ou refusée), `401 security_key_only` (une clé de sécurité, qui ne connecte pas seule), `403 account_disabled` |
 | `GET /sends/{id}/access` | sans compte : `SendInfo { password?: { kdf, salt }, expires_at, views_left }`, ou `404 send_unavailable` (inconnu, expiré, épuisé, supprimé — ou liens désactivés). Ne consomme rien |
+| `POST /auth/sessions/current/pin/unlock` | authentifié (le PIN de l'extension, `docs/DEVERROUILLAGE.md`) : `{ verifier }` → `SessionPinShare { share }` si le SHA-256 du vérificateur est celui posé pour **cette** session (compteur remis à zéro). Sinon `403 invalid_pin` avec `remaining` (essais restants) ; au 5ᵉ mauvais essai la part est effacée, `410 pin_locked` (audit `session.pin_locked`), puis `404 no_pin`. Audit `session.pin_failed` |
 | `POST /sends/{id}/access` | sans compte : `{ access_key }` → `SendContent { ciphertext, expires_at, views_left }` et une vue consommée (la dernière efface le chiffré), ou `403 invalid_send_key` (lien incomplet, mauvais mot de passe) |
 
 ## Session (authentifié)
@@ -68,6 +69,8 @@ Partout : `403 ip_not_allowed` si l'adresse du client n'est pas dans
 | `POST /auth/password` | `ChangePasswordRequest` → `204`, autres sessions révoquées |
 | `GET /auth/sessions` | `[Session]` |
 | `DELETE /auth/sessions/{id}` | révoque |
+| `PUT /auth/sessions/current/pin` | `{ verifier, share }` (32 octets chacun, tirés par le client) → `204` : le PIN de l'extension pour cette session ; remplace le précédent et remet les essais à zéro. Le serveur garde `SHA-256(verifier)` et `share` (table `session_pins`), qu'une session révoquée perd (déconnexion, révocation, mot de passe changé…). Audit `session.pin_set` |
+| `DELETE /auth/sessions/current/pin` | → `204`, même sans PIN. Audit `session.pin_cleared` s'il y en avait un |
 | `GET /auth/totp` | `{ enabled, security_key_required }` |
 | `PUT /auth/totp/security-key` | `{ required, auth_key }` → `204`. Exiger la clé de sécurité au second facteur, ou ne plus l'exiger ; mot de passe maître vérifié (`401 invalid_credentials`). `409 totp_not_enabled`, `409 no_security_key` (ni clé ni passkey), `403 passkeys_disabled`. Audit `user.security_key_required` / `user.security_key_optional`, e-mail au titulaire |
 | `POST /auth/totp/setup` | → `{ secret, otpauth_url }` (en attente jusqu'à `enable`) |

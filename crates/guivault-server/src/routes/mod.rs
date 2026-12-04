@@ -27,6 +27,7 @@ pub mod invitations;
 pub mod items;
 pub mod lookups;
 pub mod passkeys;
+pub mod pin;
 pub mod readers;
 pub mod rules;
 pub mod sends;
@@ -65,6 +66,8 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/passkeys/login", post(passkeys::login))
         .route("/auth/2fa/webauthn/start", post(passkeys::second_factor_start))
         .route("/auth/2fa/webauthn", post(passkeys::second_factor))
+        // Le PIN de l'extension : 5 essais par part, et ce frein en plus.
+        .route("/auth/sessions/current/pin/unlock", post(pin::unlock))
         .route("/sends/{id}/access", get(sends::info).post(sends::access))
         .layer(GovernorLayer::new(Arc::new(governor)));
 
@@ -75,6 +78,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/password", post(auth::change_password))
         .route("/auth/sessions", get(auth::list_sessions))
         .route("/auth/sessions/{id}", delete(auth::revoke_session))
+        .route("/auth/sessions/current/pin", put(pin::put).delete(pin::delete))
         .route("/auth/totp", get(totp::status))
         .route("/auth/passkeys", get(passkeys::list).post(passkeys::register))
         .route("/auth/passkeys/register/start", post(passkeys::register_start))

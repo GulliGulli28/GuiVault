@@ -2,7 +2,7 @@
  * `core/src/guivault/client.rs` dans Guiterm. Une méthode par route ; les
  * blobs restent en base64, c'est `session.ts` qui chiffre et déchiffre. */
 import type { TwoFactorSite } from "./types";
-import type { AccountPasskey, AdminOverview, AdminUserInfo, AuditEntry, BackupsStatus, EmergencyGrant, EmergencyOverview, EmergencyVault, HealthResponse, ImportItemsRequest, Invitation, Item, ItemVersion, ItemsPage, KdfParams, ManifestWrite, LoginResponse, PasskeyLoginOptions, PasskeyRegistrationOptions, PreloginResponse, SecondFactorOptions, Role, SendContent, SendInfo, SendPassword, SendSummary, RegistrationInvite, ServerAttachment, ServerEvent, Session, SyncResponse, TokenPair, TotpChallenge, TrashedItem, UserLookupResponse, UserProfile, UserSettings, ItemReader, ItemReadersRow, ItemRule, ItemRulesRow, Vault, VaultGroupRow, VaultManifest, VaultMember } from "./types";
+import type { AccountPasskey, AdminOverview, AdminUserInfo, AuditEntry, BackupsStatus, EmergencyGrant, EmergencyOverview, EmergencyVault, HealthResponse, ImportItemsRequest, Invitation, Item, ItemVersion, ItemsPage, KdfParams, ManifestWrite, LoginResponse, PasskeyLoginOptions, PasskeyRegistrationOptions, PreloginResponse, SecondFactorOptions, Role, SendContent, SendInfo, SendPassword, SendSummary, RegistrationInvite, ServerAttachment, ServerEvent, Session, SessionPinShare, SyncResponse, TokenPair, TotpChallenge, TrashedItem, UserLookupResponse, UserProfile, UserSettings, ItemReader, ItemReadersRow, ItemRule, ItemRulesRow, Vault, VaultGroupRow, VaultManifest, VaultMember } from "./types";
 import { t } from "./i18n";
 import { errorText } from "./errorText";
 
@@ -240,6 +240,11 @@ function httpTransport(conn: Connection) {
       authed<void>("POST", "/auth/password", req),
     sessions: () => authed<Session[]>("GET", "/auth/sessions"),
     revokeSession: (id: string) => authed<void>("DELETE", `/auth/sessions/${id}`),
+    /** Le PIN de l'extension, adossé au serveur (`docs/DEVERROUILLAGE.md`) :
+     * la part du serveur pour cette session, rendue contre le vérificateur. */
+    setSessionPin: (verifier: string, share: string) => authed<void>("PUT", "/auth/sessions/current/pin", { verifier, share }),
+    unlockSessionPin: (verifier: string) => authed<SessionPinShare>("POST", "/auth/sessions/current/pin/unlock", { verifier }),
+    clearSessionPin: () => authed<void>("DELETE", "/auth/sessions/current/pin"),
     totpStatus: () => authed<{ enabled: boolean; security_key_required?: boolean }>("GET", "/auth/totp"),
     setSecurityKeyRequired: (required: boolean, auth_key: string) => authed<void>("PUT", "/auth/totp/security-key", { required, auth_key }),
     totpSetup: () => authed<{ secret: string; otpauth_url: string }>("POST", "/auth/totp/setup"),

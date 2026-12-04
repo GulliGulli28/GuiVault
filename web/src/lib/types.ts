@@ -210,6 +210,12 @@ export interface Session {
   current: boolean;
 }
 
+/** `POST /auth/sessions/current/pin/unlock` : la part du serveur (base64,
+ * 32 octets). Un mauvais PIN : `403 invalid_pin` avec `remaining`. */
+export interface SessionPinShare {
+  share: string;
+}
+
 export interface UserLookupResponse {
   id: string;
   email: string;

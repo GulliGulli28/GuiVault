@@ -68,7 +68,9 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
   ne se donne que depuis le shell ; les routes sont dans `routes/admin.rs`),
   `webauthn.rs` (vérification WebAuthn en Rust pur, et un authentificateur
   logiciel pour les tests) et `routes/passkeys.rs` (connexion par passkey,
-  `docs/PASSKEYS.md`),
+  `docs/PASSKEYS.md`), `routes/pin.rs` (le PIN de l'extension : une part
+  par session, rendue contre un vérificateur, effacée au 5ᵉ mauvais essai
+  ou quand la session est révoquée — `docs/DEVERROUILLAGE.md`),
   `mail.rs` (e-mails facultatifs : envoyés après la transaction, en
   arrière-plan — **rien ne doit en dépendre**, une route n'attend jamais
   un envoi ; ni secret, ni nom de vault, ni autre lien que
