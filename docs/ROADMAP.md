@@ -185,9 +185,11 @@ paramètres ou formats anciens.
   verrouiller garde la session du serveur (rouvrir sans second facteur) ;
   une passkey propre à l'extension (PRF, identifiant de site = l'extension)
   ou un PIN dont la clé mêle une part gardée par le serveur, effacée au
-  5ᵉ mauvais essai. Reste : essayer la passkey sur un vrai poste (Windows
-  Hello qui ferme le popup ?), Firefox ; signer avec la clé de sécurité à
-  la connexion depuis l'extension (page du serveur en relais).
+  5ᵉ mauvais essai ; la passkey se demande dans une fenêtre détachée.
+  Essayé sous Windows avec une YubiKey. Reste : un téléphone (refusé : le
+  site de la passkey n'est pas un domaine), Windows Hello, Firefox ;
+  signer avec la clé de sécurité à la connexion depuis l'extension (page
+  du serveur en relais, qui servirait aussi au téléphone).
 - [ ] Alias d'e-mail dans le générateur (SimpleLogin / addy.io), comme
   Proton Pass — moins prioritaire.
 

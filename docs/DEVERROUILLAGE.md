@@ -65,9 +65,12 @@ de PRF).
   `popup.html?action=unlock-passkey|enroll-passkey` dans une petite fenêtre
   de l'extension, qui fait le geste (le déverrouillage se lance seul) puis
   se referme ; elle ne touche pas à l'état du popup. Ouverte comme une page
-  (onglet, tests), l'extension fait le geste sur place. Reste à l'essayer
-  avec un vrai authentificateur (téléphone en hybride, clé USB, Windows
-  Hello).
+  (onglet, tests), l'extension fait le geste sur place. Essayée le 4 décembre 2026
+  dans Chrome sous Windows : une **YubiKey** marche (inscription et
+  déverrouillage) ; un **téléphone** (QR code, hybride) échoue sur le
+  téléphone (« une erreur s'est produite ») — sans doute parce que le site
+  de la passkey est l'id de l'extension, pas un domaine, ce que le
+  gestionnaire de passkeys d'Android refuse. Windows Hello : pas essayé.
 - Firefox : WebAuthn depuis `moz-extension://` non vérifié ; l'option ne
   s'y montre que si `PublicKeyCredential` et la PRF répondent.
 
@@ -111,6 +114,11 @@ routes, l'audit, un scénario `tests/api.rs` ; pas de PIN sans serveur
   l'efface : `pin_locked`) → clé → user key → `resumeWithUserKey`.
 
 ## Hors de ce plan
+
+- La passkey d'un **téléphone** (hybride) pour déverrouiller : il faudrait
+  faire le geste sur le domaine du serveur, avec les passkeys du compte
+  (`docs/PASSKEYS.md`), par une page du serveur — le même relais que
+  ci-dessous.
 
 - Signer avec la clé de sécurité **à la connexion** depuis l'extension
   (comptes qui l'exigent) : l'extension ne peut pas parler au nom du site
