@@ -38,6 +38,7 @@ import { copyText, formatAgo, InfoTip, PasswordInput, SettingRow } from "../../s
 import { clearLocked, clearLockReason, loadLocked, lock, lockReason, loadItemsCache, loadPopupState, loadSession, loadSettings, parseOtpPatterns, POPUP_STATE_TTL_MS, saveItemsCache, savePopupState, saveSession, saveSettings, saveTokens, touchLock, type ItemsCache, type LockedSession, type LockReason, type PopupView, type Settings } from "./store";
 import { PinSettings, UnlockSettings, UnlockView } from "./Unlock";
 import { rearmPin } from "./unlock";
+import { closeDetached, detachedAction } from "./detached";
 import { deleteItem, saveLogin, savePayload } from "./vaultops";
 import type { FillTabReply, PopupToBackground } from "./messages";
 import { t, translated } from "../../src/lib/i18n";
@@ -275,6 +276,8 @@ export function Popup() {
         }
       }
       setRestored(true);
+      // La fenêtre détachée qui vient ajouter la passkey : droit aux réglages.
+      if (detachedAction() === "enroll-passkey") setView({ kind: "settings" });
       setScreen({ kind: "vault", state: restored.state });
       if (!restored.state.offline) void startSettingsSync(restored.state.account.userKey);
       await touchLock(s.lockMinutes);
@@ -300,7 +303,9 @@ export function Popup() {
 
   // Seulement coffre ouvert : verrouillé, rien de ce qu'on tapait (recherche,
   // brouillon) ne reste en mémoire.
-  const vaultOpen = screen.kind === "vault";
+  // La fenêtre détachée de la passkey n'y touche pas non plus : le popup
+  // suivant rouvre là où on l'avait laissé, pas sur ses réglages à elle.
+  const vaultOpen = screen.kind === "vault" && !detachedAction();
   useEffect(() => {
     if (!restored || !vaultOpen) return;
     void savePopupState({ tab, view, query, filter, draft: view.kind === "new" || view.kind === "edit" ? draft : null, at: Date.now() });
@@ -504,9 +509,12 @@ export function Popup() {
         <UnlockView
           locked={screen.locked}
           reason={screen.reason}
+          auto={detachedAction() === "unlock-passkey"}
           onSession={async (state) => {
             const tokens = currentTokens();
             if (tokens) await opened(state, tokens);
+            // La fenêtre détachée a fini : le popup rouvrira sur le coffre.
+            if (detachedAction() === "unlock-passkey") closeDetached();
           }}
           onSignOut={signOut}
         />
@@ -950,7 +958,7 @@ function SettingsView({ settings, state, say, onSettings, onIconsFetched, onBack
             {state && <OfflineSetting session={state} notify={say} error={say} />}
             {state && !state.local && !state.offline && settings.serverUrl && (
               <>
-                <UnlockSettings state={state} serverUrl={settings.serverUrl} say={say} />
+                <UnlockSettings state={state} serverUrl={settings.serverUrl} say={say} enroll={detachedAction() === "enroll-passkey"} onEnrolled={() => setTimeout(closeDetached, 1200)} />
                 <PinSettings state={state} serverUrl={settings.serverUrl} say={say} />
               </>
             )}

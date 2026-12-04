@@ -2,7 +2,7 @@
  * sont là, les clés non. On rouvre avec une passkey de l'extension, le PIN
  * ou le mot de passe maître — sans second facteur, la session du serveur
  * continue. « Se déconnecter » ferme tout. */
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorMessage } from "../../src/lib/api";
 import type { SessionState } from "../../src/lib/session";
 import { personInitials } from "../../src/lib/tiles";
@@ -13,9 +13,12 @@ import { IconLock } from "../../src/components/ui-icons";
 import { IconPasskey } from "../../src/components/secret-icons";
 import { locale, t } from "../../src/lib/i18n";
 import { findPasskeyUnlock, loadPinSetting, type LockedSession, type LockReason, type PasskeyUnlock } from "./store";
+import { inToolbarPopup, openDetached } from "./detached";
 import { enrollPasskey, extensionPasskeysSupported, forgetPasskey, hasPin, removePin, setPin as definePin, unlockWithPassword, unlockWithPasskey, unlockWithPin } from "./unlock";
 
-export function UnlockView({ locked, reason, onSession, onSignOut }: { locked: LockedSession; reason: LockReason | null; onSession: (state: SessionState) => Promise<void>; onSignOut: () => Promise<void> }) {
+/** `auto` : la fenêtre détachée, ouverte pour la passkey, la demande tout de
+ * suite (`detached.ts`). */
+export function UnlockView({ locked, reason, auto, onSession, onSignOut }: { locked: LockedSession; reason: LockReason | null; auto?: boolean; onSession: (state: SessionState) => Promise<void>; onSignOut: () => Promise<void> }) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -54,6 +57,20 @@ export function UnlockView({ locked, reason, onSession, onSignOut }: { locked: L
     }
   };
 
+  // Depuis le popup de la barre d'outils, la passkey se demande dans une
+  // fenêtre à part : la fenêtre du système fermerait le popup.
+  const withPasskey = () => {
+    if (inToolbarPopup()) void openDetached("unlock-passkey");
+    else void run(t("Passkey…"), () => unlockWithPasskey(locked));
+  };
+  const autoTried = useRef(false);
+  useEffect(() => {
+    if (!auto || !hasPasskey || autoTried.current) return;
+    autoTried.current = true;
+    withPasskey();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto, hasPasskey]);
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (usePin) void run(t("Vérification…"), () => unlockWithPin(locked, pin)).then(() => setPin(""));
@@ -75,7 +92,7 @@ export function UnlockView({ locked, reason, onSession, onSignOut }: { locked: L
           </span>
         </div>
         {hasPasskey && (
-          <button type="button" onClick={() => void run(t("Passkey…"), () => unlockWithPasskey(locked))} disabled={busy !== null} className="btn btn-primary btn-lg w-full gap-2">
+          <button type="button" onClick={withPasskey} disabled={busy !== null} className="btn btn-primary btn-lg w-full gap-2">
             <IconPasskey size={16} /> {t("Déverrouiller avec une passkey")}
           </button>
         )}
@@ -109,9 +126,10 @@ export function UnlockView({ locked, reason, onSession, onSignOut }: { locked: L
 
 /** Réglages › Sécurité : la passkey qui rouvre cette extension. Seulement
  * pour un compte du serveur (un coffre local se rouvre par l'application). */
-export function UnlockSettings({ state, serverUrl, say }: { state: SessionState; serverUrl: string; say: (m: string) => void }) {
+export function UnlockSettings({ state, serverUrl, say, enroll, onEnrolled }: { state: SessionState; serverUrl: string; say: (m: string) => void; enroll?: boolean; onEnrolled?: () => void }) {
   const [entry, setEntry] = useState<PasskeyUnlock | null>(null);
-  const [asking, setAsking] = useState(false);
+  // `enroll` : la fenêtre détachée, ouverte pour ajouter la passkey.
+  const [asking, setAsking] = useState(!!enroll);
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,6 +150,7 @@ export function UnlockSettings({ state, serverUrl, say }: { state: SessionState;
       setAsking(false);
       setPassword("");
       say(t("Passkey ajoutée : elle rouvre GuiVault ici."));
+      onEnrolled?.();
     } catch (err) {
       setError(err instanceof DOMException && err.name === "NotAllowedError" ? t("Création annulée, ou refusée par le navigateur.") : errorMessage(err));
     } finally {
@@ -153,7 +172,7 @@ export function UnlockSettings({ state, serverUrl, say }: { state: SessionState;
       >
         {supported && (entry
           ? <button type="button" onClick={() => void remove()} className="btn btn-secondary">{t("Retirer")}</button>
-          : !asking && <button type="button" onClick={() => setAsking(true)} className="btn btn-secondary">{t("Ajouter")}</button>)}
+          : !asking && <button type="button" onClick={() => { if (inToolbarPopup()) void openDetached("enroll-passkey"); else setAsking(true); }} className="btn btn-secondary">{t("Ajouter")}</button>)}
       </SettingRow>
       {asking && !entry && (
         <form onSubmit={add} className="flex flex-col gap-2.5 border-t border-[var(--c-border)] px-3.5 py-3">

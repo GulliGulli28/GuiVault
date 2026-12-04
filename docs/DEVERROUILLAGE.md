@@ -58,9 +58,16 @@ de PRF).
   son code), l'enveloppe ne s'ouvre pas. Mais il faut des jetons vivants :
   après un redémarrage du navigateur, connexion complète.
 - Le serveur n'en sait rien (aucune route).
-- À vérifier sur un vrai poste : la fenêtre de Windows Hello peut faire
-  perdre le focus au popup, qui se ferme ; sinon, ouvrir le déverrouillage
-  dans un onglet de l'extension (ce que fait Bitwarden).
+- Fenêtre détachée (`detached.ts`, comme Bitwarden) : la fenêtre du
+  système (Windows Hello, Touch ID, QR code d'un téléphone) prend le focus,
+  et Chrome ferme un popup qui le perd. Depuis le popup de la barre
+  d'outils, « Déverrouiller avec une passkey » et « Ajouter » ouvrent donc
+  `popup.html?action=unlock-passkey|enroll-passkey` dans une petite fenêtre
+  de l'extension, qui fait le geste (le déverrouillage se lance seul) puis
+  se referme ; elle ne touche pas à l'état du popup. Ouverte comme une page
+  (onglet, tests), l'extension fait le geste sur place. Reste à l'essayer
+  avec un vrai authentificateur (téléphone en hybride, clé USB, Windows
+  Hello).
 - Firefox : WebAuthn depuis `moz-extension://` non vérifié ; l'option ne
   s'y montre que si `PublicKeyCredential` et la PRF répondent.
 
@@ -120,5 +127,7 @@ routes, l'audit, un scénario `tests/api.rs` ; pas de PIN sans serveur
 complet (connexion, verrouillage, mot de passe, passkey sur un
 authentificateur virtuel de Chromium, PIN, cinq erreurs, réarmement, « Se
 déconnecter ») a été déroulé dans un vrai Chromium contre un serveur local
-le 4 décembre 2026 ; il n'est pas dans le corpus (`npm run test:ext` tourne
+le 4 décembre 2026, ainsi que la fenêtre détachée (ouverte par
+`chrome.windows.create`, refermée une fois le geste fait ; le popup de la
+barre d'outils lui-même ne s'ouvre pas sous Playwright) ; il n'est pas dans le corpus (`npm run test:ext` tourne
 sans serveur).
