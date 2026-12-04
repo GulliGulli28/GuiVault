@@ -413,7 +413,15 @@ L gros.
   installeurs ne sont pas signés (options dans le `RELEASING.md` de Guiterm).
 - [ ] **Plusieurs coffres ouverts à la fois** (L) : local et compte côte à
   côte, transfert entre eux (les « emplacements » de Guiterm).
-- [ ] **Références entre champs** `{REF:…}` (M, KeePass).
+- [x] **Références entre champs** `{REF:…}` (M, KeePass) : la syntaxe de
+  KeePass (`T U P A N I`, recherche par id ou par champ), résolue à l'usage
+  dans le même vault — fiche, copie, extension, Android, saisie
+  automatique, lien de partage — jamais à l'écriture ; un élément qui lit
+  un élément protégé l'est aussi ; l'import KeePass relie les UUID aux
+  éléments importés ([`ITEMS.md`](ITEMS.md), « Références entre champs »).
+  Reste : insérer une référence depuis le formulaire (choisir l'élément et
+  le champ) et montrer la valeur résolue sous le champ ; `gv get` les
+  résout ; Guiterm, le jour où il affiche les secrets.
 - [x] **Feuille de secours imprimable** (Emergency Kit de 1Password) :
   Paramètres › Compte › « Feuille de secours » — coffre ou serveur et
   compte, empreinte, date, une case pour le mot de passe maître **à écrire

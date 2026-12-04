@@ -14,6 +14,7 @@ import type { TwoFactorSite } from "./types";
 import { registrableDomain } from "./urimatch";
 import { t } from "./i18n";
 import { linkedAccountId } from "./accounts";
+import { hasReferences } from "./references";
 
 /** Un item lisible et le vault où il vit. */
 export interface HealthEntry {
@@ -55,12 +56,13 @@ export function secretOwner(entry: HealthEntry): string {
 }
 
 /** Tous les secrets à juger. Le mot de passe repris d'un compte présent
- * se juge une fois, sur le compte. */
+ * se juge une fois, sur le compte ; celui qui en référence un autre
+ * (`{REF:…}`, `lib/references.ts`), sur l'élément visé. */
 export function allSecrets(entries: HealthEntry[]): SecretRef[] {
   const accounts = new Set(entries.filter((e) => e.item.payload.kind === "account").map((e) => `${e.vault.id}/${e.item.id}`));
   return entries.flatMap((e) => {
     const id = linkedAccountId(e.item.payload);
-    const own = secretsOf(e);
+    const own = secretsOf(e).filter((s) => !hasReferences(s.value));
     if (!id || !accounts.has(`${e.vault.id}/${id}`)) return own;
     const copied = e.item.payload.kind === "login" ? e.item.payload.login.password : e.item.payload.kind === "host" ? e.item.payload.secrets?.password : undefined;
     return own.filter((s) => s.value !== copied || s.label !== t("mot de passe"));

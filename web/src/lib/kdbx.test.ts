@@ -3,7 +3,9 @@
  * KDBX 4 en Argon2id + ChaCha20, KDBX 3.1 en AES-KDF avec fichier clé. */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import * as kdbxweb from "kdbxweb";
 import { importFile, NeedsKeePassKey } from "./importers";
+import { resolvePayload } from "./references";
 import type { ImportResult } from "./importers";
 import type { Login, Note } from "./types";
 
@@ -71,6 +73,36 @@ describe("import KeePass (KDBX)", () => {
     await expect(importFile(fixture("keepass-argon2d.kdbx"), "pas le bon")).rejects.toThrowError("Mot de passe maître incorrect — ou cette base demande aussi un fichier clé.");
     await expect(importFile(fixture("keepass-kdbx31-aeskdf-keyfile.kdbx"), PASSWORD)).rejects.toThrowError(/fichier clé/);
     await expect(importFile(fixture("keepass-kdbx31-aeskdf-keyfile.kdbx"), "pas le bon", keyFile)).rejects.toThrowError("Mot de passe maître ou fichier clé incorrect.");
+  }, 60_000);
+
+  it("les références {REF:…} visent l'élément importé ; une cible absente est signalée", async () => {
+    // Écrite par kdbxweb : les bases de KeePass n'ont pas de référence.
+    const db = kdbxweb.Kdbx.create(new kdbxweb.KdbxCredentials(kdbxweb.ProtectedValue.fromString(PASSWORD)), "refs");
+    db.header.kdfParameters?.set("M", kdbxweb.VarDictionary.ValueType.UInt64, kdbxweb.Int64.from(1024 * 1024));
+    const root = db.getDefaultGroup();
+    const ldap = db.createEntry(root);
+    ldap.fields.set("Title", "LDAP");
+    ldap.fields.set("UserName", "jdupont");
+    ldap.fields.set("Password", kdbxweb.ProtectedValue.fromString("s3cret"));
+    const hex = [...new Uint8Array(ldap.uuid.bytes)].map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+    const web = db.createEntry(root);
+    web.fields.set("Title", "Intranet");
+    web.fields.set("UserName", `{REF:U@I:${hex}}`);
+    web.fields.set("Password", kdbxweb.ProtectedValue.fromString(`{REF:P@I:${hex}}`));
+    web.fields.set("URL", "https://intranet.test");
+    const lost = db.createEntry(root);
+    lost.fields.set("Title", "Orphelin");
+    lost.fields.set("Password", kdbxweb.ProtectedValue.fromString("{REF:P@I:00000000000000000000000000000000}"));
+    const r = await importFile(new Uint8Array(await db.save()), PASSWORD);
+
+    const target = login(r, "LDAP").login;
+    const source = login(r, "Intranet").login;
+    expect(source.username).toBe(`{REF:U@I:${target.id}}`);
+    expect(source.password).toBe(`{REF:P@I:${target.id}}`);
+    const all = r.items.map((i) => i.payload);
+    const resolved = resolvePayload(r.items.find((i) => i.payload.kind === "login" && i.payload.login.id === source.id)!.payload, all).payload;
+    expect(resolved.kind === "login" && [resolved.login.username, resolved.login.password]).toEqual(["jdupont", "s3cret"]);
+    expect(r.warnings).toEqual(["« Orphelin » : référence KeePass sans cible dans la base, gardée telle quelle ({REF:P@I:00000000000000000000000000000000})."]);
   }, 60_000);
 
   it("un fichier texte passe toujours par les autres formats", async () => {

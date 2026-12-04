@@ -21,6 +21,7 @@ import { copyText, Dropdown, formatAgo } from "./ui";
 import { Guarded, useReprompt } from "./Reprompt";
 import { GettingStarted } from "./GettingStarted";
 import { tagCounts } from "../lib/tags";
+import { forUse, resolveAll } from "../lib/references";
 import { t, locale, plural } from "../lib/i18n";
 
 /** Un élément tel que l'accueil le montre : son entité (nom, ligne
@@ -52,7 +53,11 @@ export function HomePage({ ctx }: { ctx: PageContext }) {
     const out: HomeEntry[] = [];
     const byVault = new Map<string, VaultItem[]>();
     for (const x of items) byVault.set(x.vault.id, [...(byVault.get(x.vault.id) ?? []), x]);
-    for (const list of byVault.values()) {
+    for (const raw of byVault.values()) {
+      // Rien ne s'écrit d'ici : les références `{REF:…}` se résolvent dans
+      // leur vault (`lib/references.ts`).
+      const resolved = resolveAll(raw.flatMap((x) => (x.item.ok ? [x.item.payload] : [])));
+      const list = raw.map((x) => (x.item.ok && resolved.has(x.item.payload) ? { ...x, item: { ...x.item, payload: forUse(resolved, x.item.payload) } } : x));
       const ents = new Map(toEntities(list.map((x) => x.item)).map((e) => [e.id, e]));
       const icons = list.flatMap((x) => (x.item.payload.kind === "icon" ? [x.item.payload.icon] : []));
       for (const x of list) {

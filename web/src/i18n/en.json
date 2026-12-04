@@ -2404,5 +2404,9 @@
  "Lecteur inconnu dans ce vault.": "Unknown reader in this vault.",
  "Il manque la clé d'un lecteur : rechargez la page et recommencez.": "A reader's key is missing: reload the page and try again.",
  "Une version précédente de l'élément manque : rechargez la page et recommencez.": "A previous version of the item is missing: reload the page and try again.",
- "Ce membre n'attend pas de clé pour cet élément.": "This member isn't waiting for a key for this item."
+ "Ce membre n'attend pas de clé pour cet élément.": "This member isn't waiting for a key for this item.",
+ "Référence circulaire : {0}": "Circular reference: {0}",
+ "Références trop imbriquées : {0}": "References nested too deeply: {0}",
+ "Référence sans cible dans ce vault : {0}": "Reference with no target in this vault: {0}",
+ "« {0} » : référence KeePass sans cible dans la base, gardée telle quelle ({1}).": "“{0}”: KeePass reference with no target in the database, kept as is ({1})."
 }

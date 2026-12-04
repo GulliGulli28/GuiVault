@@ -256,6 +256,12 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
     refusées, seuls des octets d'image en sortent). Réglage par appareil,
     désactivé par défaut ; afficher seulement ce que rend `faviconOf` (une
     image `data:` matricielle).
+  - `lib/references.ts` — les références `{REF:…}` de KeePass entre
+    champs, résolues dans le même vault à l'usage (`resolveAll` /
+    `forUse` : fiche, copie, extension, Android, saisie automatique),
+    jamais à l'écriture : **tout nouvel endroit qui se sert d'un secret
+    prend l'élément résolu** ; le formulaire et les écritures, l'élément tel
+    quel.
   - `lib/duplicates.ts` — les doublons (onglet « Doublons » de la santé,
     fusion par `MergeDuplicates`) et « Dupliquer » (copie sans pièces
     jointes ni passkeys).

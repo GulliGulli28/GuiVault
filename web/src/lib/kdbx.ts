@@ -9,7 +9,8 @@
  * `TOTP Seed`/`TOTP Settings`) ; l'historique des mots de passe ; la saisie
  * automatique (séquence, fenêtres associées, désactivée) ; la date
  * d'expiration (en champ, GuiVault n'en a pas pour un identifiant) ; les
- * pièces jointes ; l'arborescence des groupes. Une entrée sans utilisateur,
+ * pièces jointes ; l'arborescence des groupes ; les références `{REF:…}`
+ * entre entrées (`lib/references.ts`). Une entrée sans utilisateur,
  * mot de passe ni adresse, mais avec des notes, devient une note. La
  * corbeille de la base n'est pas importée. Chargé à la demande
  * (`importers.ts`) : `kdbxweb` n'alourdit pas le reste de l'interface. */
@@ -17,6 +18,8 @@ import * as kdbxweb from "kdbxweb";
 import { argon2dAsync, argon2idAsync } from "@noble/hashes/argon2.js";
 import { base32Encode } from "./totp";
 import { emptyLogin, emptyNote, PASSWORD_HISTORY_MAX } from "./items";
+import { hasReferences, resolvePayload, rewriteReferenceIds } from "./references";
+import { t } from "./i18n";
 import type { ImportedFile, ImportedItem, ImportResult } from "./bitwarden";
 import type { AutoType, CustomField, Login, PasswordHistoryEntry } from "./types";
 
@@ -127,7 +130,7 @@ function autoTypeOf(entry: kdbxweb.KdbxEntry): AutoType | undefined {
   return Object.keys(at).length ? at : undefined;
 }
 
-function convertEntry(entry: kdbxweb.KdbxEntry, warnings: string[]): { payload: ImportedItem["payload"]; files: ImportedFile[] } {
+function convertEntry(entry: kdbxweb.KdbxEntry): { payload: ImportedItem["payload"]; files: ImportedFile[] } {
   const f = entry.fields;
   const name = text(f.get("Title")).trim() || "(sans titre)";
   const username = text(f.get("UserName"));
@@ -140,9 +143,6 @@ function convertEntry(entry: kdbxweb.KdbxEntry, warnings: string[]): { payload: 
     fields.push({ name: key, value: text(value), type: value instanceof kdbxweb.ProtectedValue ? "hidden" : "text" });
   }
   if (entry.times.expires && entry.times.expiryTime) fields.push({ name: "Expiration (KeePass)", value: entry.times.expiryTime.toISOString().slice(0, 10), type: "text" });
-  if ([username, password, url, notes, ...fields.map((x) => x.value)].some((v) => v.includes("{REF:"))) {
-    warnings.push(`« ${name} » contient une référence KeePass ({REF:…}) : importée telle quelle, elle ne sera pas résolue.`);
-  }
   const files: ImportedFile[] = [];
   for (const [fileName, bin] of entry.binaries) files.push({ name: fileName, data: bytesOf(bin) });
   const tags = entry.tags.map((t) => t.trim()).filter(Boolean);
@@ -189,9 +189,13 @@ export async function importKdbx(bytes: Uint8Array, password: string, keyFile?: 
   const items: ImportedItem[] = [];
   const recycleBin = db.meta.recycleBinEnabled ? db.meta.recycleBinUuid : undefined;
   let skipped = 0;
+  // UUID KeePass (hexadécimal) → id de l'élément importé, pour les
+  // références `{REF:…@I:…}`.
+  const ids = new Map<string, string>();
   const walk = (group: kdbxweb.KdbxGroup, path: string[]) => {
     for (const entry of group.entries) {
-      const { payload, files } = convertEntry(entry, warnings);
+      const { payload, files } = convertEntry(entry);
+      ids.set(uuidHex(entry.uuid), payloadId(payload));
       items.push(files.length ? { payload, folderPath: path, files } : { payload, folderPath: path });
     }
     for (const g of group.groups) {
@@ -205,7 +209,35 @@ export async function importKdbx(bytes: Uint8Array, password: string, keyFile?: 
   // Le groupe racine porte le nom de la base : ses dossiers vont dessous.
   walk(db.getDefaultGroup(), []);
   if (skipped) warnings.push(`${skipped} entrée(s) de la corbeille KeePass non importée(s).`);
+  linkReferences(items, ids, warnings);
   return { format: `KeePass (KDBX ${db.header.versionMajor}.${db.header.versionMinor})`, items, warnings };
+}
+
+function uuidHex(u: kdbxweb.KdbxUuid): string {
+  return [...new Uint8Array(u.bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function payloadId(p: ImportedItem["payload"]): string {
+  return p.kind === "login" ? p.login.id : p.kind === "note" ? p.note.id : "";
+}
+
+/** Les références `{REF:…}` (`lib/references.ts`) : celles qui visent une
+ * entrée par son UUID visent désormais l'élément importé. Ce qui ne trouve
+ * pas sa cible dans la base (une entrée de la corbeille, un texte cherché
+ * qui n'existe pas) reste tel quel, et on le dit. */
+function linkReferences(items: ImportedItem[], ids: Map<string, string>, warnings: string[]) {
+  for (const it of items) {
+    // Les ids et les UUID ne contiennent rien que le JSON échappe.
+    const json = JSON.stringify(it.payload);
+    if (hasReferences(json)) it.payload = JSON.parse(rewriteReferenceIds(json, ids)) as ImportedItem["payload"];
+  }
+  const all = items.map((i) => i.payload);
+  for (const it of items) {
+    const { unresolved } = resolvePayload(it.payload, all);
+    if (!unresolved.length) continue;
+    const name = it.payload.kind === "login" ? it.payload.login.name : it.payload.kind === "note" ? it.payload.note.name : "";
+    warnings.push(t("« {0} » : référence KeePass sans cible dans la base, gardée telle quelle ({1}).", name, unresolved[0].token));
+  }
 }
 
 function countEntries(g: kdbxweb.KdbxGroup): number {

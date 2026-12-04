@@ -10,6 +10,7 @@
 import { parseTotp, totpCode } from "../../src/lib/totp";
 import { loginMatches, loginScore } from "../../src/lib/urimatch";
 import { faviconOf } from "../../src/lib/siteIcon";
+import { forUse, resolveAll } from "../../src/lib/references";
 import { runSiteIcons } from "./siteIcons";
 import { classifyCapture } from "./capture";
 import type { Login } from "../../src/lib/types";
@@ -37,7 +38,15 @@ async function logins(): Promise<Login[] | null> {
   const cache = await loadItemsCache();
   const out: Login[] = [];
   for (const v of Object.values(cache)) {
-    for (const it of v.items) if (it.ok && it.payload.kind === "login") out.push(it.payload.login);
+    // Les références `{REF:…}` résolues dans leur vault ; un identifiant qui
+    // lit un élément protégé l'est aussi (`resolveForUse`) : il ne se
+    // remplit que depuis le popup, comme les autres.
+    const payloads = v.items.flatMap((it) => (it.ok ? [it.payload] : []));
+    const resolved = resolveAll(payloads);
+    for (const raw of payloads) {
+      const p = forUse(resolved, raw);
+      if (p.kind === "login") out.push(p.login);
+    }
   }
   return out;
 }

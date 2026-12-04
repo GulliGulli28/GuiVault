@@ -30,6 +30,8 @@ import { SiteIconsSetting } from "../../src/components/SiteIconsSetting";
 import { AttachmentsPanel } from "../../src/components/AttachmentsPanel";
 import { RepromptContext, useReprompt, useRepromptHost } from "../../src/components/Reprompt";
 import { needsReprompt } from "../../src/lib/reprompt";
+import { forUse, resolveAll, type Unresolved } from "../../src/lib/references";
+import { ReferenceNotice } from "../../src/components/ReferenceNotice";
 import { OfflineSetting } from "../../src/components/OfflineSetting";
 import { loadOfflineCopy, refreshOfflineCopy, type OfflineCopy } from "../../src/lib/offline";
 import { copyText, formatAgo, InfoTip, PasswordInput, SettingRow } from "../../src/components/ui";
@@ -83,7 +85,13 @@ interface Entry {
   vaultId: string;
   vaultName: string;
   item: DecodedItem & { ok: true };
+  /** Tel quel : ce qui s'écrit (formulaire, retrait d'un code). */
   payload: Payload;
+  /** Tel qu'on s'en sert — fiche, copie, remplissage : ses références
+   * `{REF:…}` résolues dans son vault (`lib/references.ts`). */
+  used: Payload;
+  /** Ses références qui ne se résolvent pas. */
+  unresolved: Unresolved[];
   name: string;
   subtitle: string;
   search: string;
@@ -96,6 +104,8 @@ interface Entry {
 
 interface LoginEntry extends Entry {
   login: Login;
+  /** `used`, l'identifiant. */
+  usedLogin: Login;
 }
 
 function capitalize(s: string): string {
@@ -285,16 +295,18 @@ export function Popup() {
     const out: Entry[] = [];
     for (const v of screen.state.vaults) {
       const items = cache[v.id]?.items ?? [];
-      const entities = new Map(toEntities(items).map((e) => [e.id, e]));
+      const resolved = resolveAll(items.flatMap((it) => (it.ok ? [it.payload] : [])));
+      const entities = new Map(toEntities(items.map((it) => (it.ok && resolved.has(it.payload) ? { ...it, payload: forUse(resolved, it.payload) } : it))).map((e) => [e.id, e]));
       const customIcons = indexItems(items).icons;
       for (const it of items) {
         if (!it.ok) continue;
         const p = it.payload;
-        const { search } = describeSecret(p);
+        const used = forUse(resolved, p);
+        const { search } = describeSecret(used);
         const entity = entities.get(it.id)!;
         const sub = entity.subtitle ?? (p.kind === "key" ? p.key.path : "");
-        const base: Entry = { vaultId: v.id, vaultName: v.name, item: it, payload: p, name: payloadName(p) || t("(sans nom)"), subtitle: sub, search: `${search} ${sub}`, entity, customIcons };
-        const entry: Entry = p.kind === "login" ? ({ ...base, login: p.login } as LoginEntry) : base;
+        const base: Entry = { vaultId: v.id, vaultName: v.name, item: it, payload: p, used, unresolved: resolved.get(p)?.unresolved ?? [], name: payloadName(p) || t("(sans nom)"), subtitle: sub, search: `${search} ${sub}`, entity, customIcons };
+        const entry: Entry = p.kind === "login" && used.kind === "login" ? ({ ...base, login: p.login, usedLogin: used.login } as LoginEntry) : base;
         out.push(entry);
       }
     }
@@ -312,7 +324,7 @@ export function Popup() {
   // liste (favoris, nom) : un tri stable le garde.
   const forPage = useMemo(() => {
     if (!canFill) return [];
-    const scored = logins.map((e) => ({ e, s: loginScore(e.login, pageUrl!) })).filter((x) => x.s > 0);
+    const scored = logins.map((e) => ({ e, s: loginScore(e.usedLogin, pageUrl!) })).filter((x) => x.s > 0);
     return scored.sort((a, b) => b.s - a.s).map((x) => x.e);
   }, [logins, pageUrl, canFill]);
   const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -330,7 +342,7 @@ export function Popup() {
    * tiers n'a pas à recevoir le mot de passe du site). */
   const fill = async (e: LoginEntry, what: "credentials" | "totp", frameId?: number) => {
     if (tabId == null) return;
-    if (!(await ask({ kind: "login", login: e.login }))) return;
+    if (!(await ask(e.used))) return;
     try {
       const r = await chrome.runtime.sendMessage<PopupToBackground, FillTabReply>({ type: "guivault-fill-tab", tabId, loginId: e.login.id, what, frameId });
       if (!r) return say(t("Pas de réponse de la page."));
@@ -541,19 +553,19 @@ export function Popup() {
           </div>
           <div className="sidebar-scroll min-h-0 flex-1 overflow-y-auto px-3.5 pb-4 pt-3">
             {tab === "generator" && <GeneratorPanel compact />}
-            {tab === "totp" && forPage.some((e) => e.login.totp) && (
+            {tab === "totp" && forPage.some((e) => e.usedLogin.totp) && (
               <section data-section="page-codes" className="mb-3.5 flex flex-col gap-1.5">
                 <div className="flex min-w-0 items-center gap-1.5 px-0.5 text-[12px] font-medium text-[var(--c-text-muted)]">
                   <IconGlobe size={13} />
                   <span className="min-w-0 flex-1 truncate">{t("Sur")} {pageHost}</span>
                 </div>
                 <div className="card divide-y divide-[var(--c-border)]">
-                  {forPage.filter((e) => e.login.totp).map((e) => (
+                  {forPage.filter((e) => e.usedLogin.totp).map((e) => (
                     <div key={e.item.id} className="flex min-w-0 items-center gap-2.5 py-2.5 pl-3 pr-2.5">
                       <ItemTile entity={e.entity} customIcons={e.customIcons} size={32} />
                       <div className="flex min-w-0 flex-1 flex-col">
                         <span className="truncate text-[13.5px] font-medium">{e.name}</span>
-                        <TotpCode secret={e.login.totp!} />
+                        <TotpCode secret={e.usedLogin.totp!} />
                       </div>
                       <button onClick={() => void fill(e, "totp")} className="btn btn-primary" title={t("Remplir le code dans la page")}>{t("Remplir")}</button>
                     </div>
@@ -702,17 +714,17 @@ function Section({ id, title, dot, count, collapsed, onToggle, children }: { id:
 function SiteRow({ entry, onFill, onOpen, say }: { entry: LoginEntry; onFill: (e: LoginEntry, what: "credentials" | "totp") => Promise<void>; onOpen: () => void; say: (m: string) => void }) {
   const ask = useReprompt();
   const copy = async () => {
-    if (!(await ask(entry.payload))) return;
-    say((await copyText(entry.login.password)) ? t("Mot de passe copié.") : t("Copie refusée par le navigateur."));
+    if (!(await ask(entry.used))) return;
+    say((await copyText(entry.usedLogin.password)) ? t("Mot de passe copié.") : t("Copie refusée par le navigateur."));
   };
   return (
     <div className="flex min-w-0 items-center gap-2.5 py-2.5 pl-3 pr-2.5">
       <ItemTile entity={entry.entity} customIcons={entry.customIcons} size={32} />
       <button onClick={onOpen} className="flex min-w-0 flex-1 flex-col text-left" title={t("Ouvrir « {0} »", entry.name)}>
         <span className="truncate text-[13.5px] font-medium">{entry.name}</span>
-        <span className="truncate text-[12.5px] text-[var(--c-text-muted)]">{entry.login.username || entry.subtitle || "—"}</span>
+        <span className="truncate text-[12.5px] text-[var(--c-text-muted)]">{entry.usedLogin.username || entry.subtitle || "—"}</span>
       </button>
-      {entry.login.password && <button onClick={() => void copy()} className="btn btn-ghost btn-icon" title={t("Copier le mot de passe")} aria-label={t("Copier le mot de passe")}><IconCopy size={15} /></button>}
+      {entry.usedLogin.password && <button onClick={() => void copy()} className="btn btn-ghost btn-icon" title={t("Copier le mot de passe")} aria-label={t("Copier le mot de passe")}><IconCopy size={15} /></button>}
       <button onClick={() => void onFill(entry, "credentials")} className="btn btn-primary" title={t("Remplir la page")}>{t("Remplir")}</button>
     </div>
   );
@@ -723,13 +735,13 @@ function SiteRow({ entry, onFill, onOpen, say }: { entry: LoginEntry; onFill: (e
 function LoginActions({ entry, canFill, onFill, say }: { entry: LoginEntry; canFill: boolean; onFill: (e: LoginEntry, what: "credentials" | "totp") => Promise<void>; say: (m: string) => void }) {
   const ask = useReprompt();
   const copy = (label: string, v: string, guarded = false) => async () => {
-    if (guarded && !(await ask(entry.payload))) return;
+    if (guarded && !(await ask(entry.used))) return;
     say((await copyText(v)) ? t("{0} copié.", label) : t("Copie refusée par le navigateur."));
   };
   return (
     <>
-      {entry.login.username && <button onClick={copy(t("Utilisateur"), entry.login.username)} className="btn btn-ghost btn-sm btn-icon" title={t("Copier l'utilisateur")} aria-label={t("Copier l'utilisateur")}><IconIdentity size={13} /></button>}
-      {entry.login.password && <button onClick={copy(t("Mot de passe"), entry.login.password, true)} className="btn btn-ghost btn-sm btn-icon" title={t("Copier le mot de passe")} aria-label={t("Copier le mot de passe")}><IconCopy size={13} /></button>}
+      {entry.usedLogin.username && <button onClick={copy(t("Utilisateur"), entry.usedLogin.username)} className="btn btn-ghost btn-sm btn-icon" title={t("Copier l'utilisateur")} aria-label={t("Copier l'utilisateur")}><IconIdentity size={13} /></button>}
+      {entry.usedLogin.password && <button onClick={copy(t("Mot de passe"), entry.usedLogin.password, true)} className="btn btn-ghost btn-sm btn-icon" title={t("Copier le mot de passe")} aria-label={t("Copier le mot de passe")}><IconCopy size={13} /></button>}
       {canFill && <button onClick={() => void onFill(entry, "credentials")} className="btn btn-secondary btn-sm" title={t("Remplir la page")}>{t("Remplir")}</button>}
     </>
   );
@@ -738,12 +750,12 @@ function LoginActions({ entry, canFill, onFill, say }: { entry: LoginEntry; canF
 function Detail({ entry, vault, offline, index, canFill, writable, onBack, onFill, onEdit, onDelete, say }: { entry: Entry; vault: VaultView | undefined; offline: boolean; index: ReturnType<typeof indexItems>; canFill: boolean; writable: boolean; onBack: () => void; onFill: (e: LoginEntry, what: "credentials" | "totp") => Promise<void>; onEdit: () => void; onDelete: () => Promise<void>; say: (m: string) => void }) {
   const [confirm, setConfirm] = useState(false);
   const login = isLoginEntry(entry) ? entry : null;
-  const site = login?.login.uris[0]?.uri;
+  const site = login?.usedLogin.uris[0]?.uri;
   const ask = useReprompt();
   const [, setUnlocks] = useState(0);
-  const locked = needsReprompt(entry.payload);
+  const locked = needsReprompt(entry.used);
   const copy = (label: string, v: string) => async () => {
-    if (!(await ask(entry.payload))) return;
+    if (!(await ask(entry.used))) return;
     say((await copyText(v)) ? t("{0} copié.", label) : t("Copie refusée par le navigateur."));
   };
   return (
@@ -766,24 +778,25 @@ function Detail({ entry, vault, offline, index, canFill, writable, onBack, onFil
                 : <span className="truncate text-[12.5px] text-[var(--c-text-muted)]">{capitalize(KIND_LABELS[entry.payload.kind])}</span>}
             </div>
           </div>
-          {login && (canFill || login.login.password) && (
+          {login && (canFill || login.usedLogin.password) && (
             <div className="flex flex-col gap-2">
               <div className="flex gap-2">
                 {canFill && <button onClick={() => void onFill(login, "credentials")} className="btn btn-primary btn-lg min-w-0 flex-1">{t("Remplir la page")}<span className="kbd">{t("Ctrl Maj L")}</span></button>}
-                {login.login.password && <button onClick={copy(t("Mot de passe"), login.login.password)} className={`btn btn-secondary btn-lg ${canFill ? "" : "flex-1"}`}><IconCopy size={15} /> {t("Mot de passe")}</button>}
+                {login.usedLogin.password && <button onClick={copy(t("Mot de passe"), login.usedLogin.password)} className={`btn btn-secondary btn-lg ${canFill ? "" : "flex-1"}`}><IconCopy size={15} /> {t("Mot de passe")}</button>}
               </div>
-              {canFill && login.login.totp && <button onClick={() => void onFill(login, "totp")} className="btn btn-secondary w-full">{t("Remplir le code 2FA")}</button>}
+              {canFill && login.usedLogin.totp && <button onClick={() => void onFill(login, "totp")} className="btn btn-secondary w-full">{t("Remplir le code 2FA")}</button>}
             </div>
           )}
           {locked ? (
             <div className="card flex items-center gap-3 px-3.5 py-3">
               <IconLock size={16} className="shrink-0 text-[var(--c-text-muted)]" />
               <span className="min-w-0 flex-1 text-[13px]">{t("Protégé par le mot de passe maître")}</span>
-              <button onClick={() => void ask(entry.payload).then((ok) => { if (ok) setUnlocks((n) => n + 1); })} className="btn btn-primary">{t("Afficher")}</button>
+              <button onClick={() => void ask(entry.used).then((ok) => { if (ok) setUnlocks((n) => n + 1); })} className="btn btn-primary">{t("Afficher")}</button>
             </div>
           ) : (
             <>
-              <ItemView payload={entry.payload} index={index} />
+              <ReferenceNotice unresolved={entry.unresolved} />
+              <ItemView payload={entry.used} index={index} />
               {/* Les pièces jointes : lecture et téléchargement (joindre se fait
                   dans l'interface web — le sélecteur de fichier fermerait le popup). */}
               {vault && isSecret(entry.payload) && (

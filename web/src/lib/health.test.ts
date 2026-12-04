@@ -45,6 +45,15 @@ describe("rapport de santé", () => {
     expect(findOld(entries, new Date("2030-01-01T00:00:00Z")).map((o) => o.entry.item.id)).toEqual(["ldap"]);
   });
 
+  it("un mot de passe qui en référence un autre ({REF:…}) se juge sur l'élément visé", () => {
+    const pw = "correct-horse-battery-staple-9!";
+    const entries = [entry(login("ldap", pw)), entry(login("wiki", "{REF:P@I:ldap}")), entry(login("jira", "{REF:P@I:ldap}"))];
+    const secrets = allSecrets(entries);
+    expect(secrets.map((s) => s.entry.item.id)).toEqual(["ldap"]);
+    expect(findReused(secrets)).toEqual([]);
+    expect(findWeak(secrets)).toEqual([]);
+  });
+
   it("date un mot de passe par son dernier changement, sinon la création", () => {
     const now = new Date("2026-09-28T00:00:00Z");
     const entries = [

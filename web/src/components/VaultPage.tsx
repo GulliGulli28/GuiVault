@@ -20,6 +20,8 @@ import { canManage, canWrite, KIND_LABELS, KIND_LABELS_PLURAL, ROLE_HINTS, ROLE_
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useReprompt } from "./Reprompt";
 import { needsReprompt } from "../lib/reprompt";
+import { forUse, resolveAll } from "../lib/references";
+import { ReferenceNotice } from "./ReferenceNotice";
 import { ItemTile, ItemTree, KIND_ICONS, type FolderNaming } from "./ItemTree";
 import { ItemView } from "./ItemView";
 import { ItemForm } from "./forms/ItemForm";
@@ -242,7 +244,12 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
   }, [tick, load]);
 
   const index = useMemo(() => indexItems(items ?? []), [items]);
-  const entities = useMemo(() => toEntities(items ?? []), [items]);
+  // Les références `{REF:…}` (`lib/references.ts`) : la liste, la fiche, les
+  // copies et la saisie automatique se servent de l'élément résolu
+  // (`used`) ; le formulaire et les écritures, de l'élément tel quel.
+  const resolved = useMemo(() => resolveAll((items ?? []).flatMap((i) => (i.ok ? [i.payload] : []))), [items]);
+  const used = (p: Payload) => forUse(resolved, p);
+  const entities = useMemo(() => toEntities((items ?? []).map((i) => (i.ok && resolved.has(i.payload) ? { ...i, payload: forUse(resolved, i.payload) } : i))), [items, resolved]);
   const counts = useMemo(() => {
     const c: Partial<Record<Filter, number>> = { all: entities.length, favorites: entities.filter((e) => e.favorite).length };
     for (const e of entities) c[e.kind] = (c[e.kind] ?? 0) + 1;
@@ -378,10 +385,12 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
   /** Copier l'utilisateur ou le mot de passe depuis la liste, sans ouvrir. */
   const rowActions = (entity: GuiVaultEntity) => {
     const it = index.byId.get(entity.id);
-    if (!it || it.payload.kind !== "login") return null;
-    const l = it.payload.login;
+    if (!it) return null;
+    const p = used(it.payload);
+    if (p.kind !== "login") return null;
+    const l = p.login;
     const copy = (label: string, value: string, guarded = false) => async () => {
-      if (guarded && !(await ask(it.payload))) return;
+      if (guarded && !(await ask(p))) return;
       const ok = await copyText(value);
       if (ok) ctx.notify(t("{0} copié.", label));
     };
@@ -471,7 +480,7 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
     if (e.key === "/") { e.preventDefault(); filterRef.current?.focus(); return; }
     if (e.key === "?") { e.preventDefault(); setHelp(true); return; }
     if (mode.kind !== "view" || !current?.ok) return;
-    const payload = current.payload;
+    const payload = used(current.payload);
     const copy = (what: { label: string; value: string } | null, guarded = false) => {
       if (!what) return;
       e.preventDefault();
@@ -500,7 +509,7 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
     void copyText(what.value).then((ok) => (ok ? ctx.notify(t("{0} copié.", what.label)) : ctx.error(t("Copie refusée par le navigateur."))));
   };
   /** `fn` après le mot de passe maître si l'élément ouvert est protégé. */
-  const guard = (fn: () => void) => void ask(current?.ok ? current.payload : null).then((go) => go && fn());
+  const guard = (fn: () => void) => void ask(current?.ok ? used(current.payload) : null).then((go) => go && fn());
   // Un formulaire pré-rempli demandé d'ailleurs (« Enregistrer dans
   // GuiVault ? » d'Android) : un nouvel élément, ou la modification d'un
   // existant — protégé, après le mot de passe maître.
@@ -521,7 +530,7 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
     setSelected(target.id);
     void ask(target.payload).then((go) => go && setMode({ kind: "edit", draft: p.draft }));
   }, [items, requested, vault.id, vault.role, itemId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const locked = !!current?.ok && needsReprompt(current.payload);
+  const locked = !!current?.ok && needsReprompt(used(current.payload));
   const copyTotp = (secret: string) => {
     const params = parseTotp(secret);
     if (!params) return ctx.error(t("Secret TOTP illisible."));
@@ -790,7 +799,9 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
                   {entity?.path && <><IconChevronRight size={12} className="shrink-0 text-[var(--c-text-faint)]" /><span className="truncate">{entity.path}</span></>}
                 </div>
                 {current.ok && current.payload.kind === "login" && autoTypeBridge() && (() => {
-                  const login = current.payload.login;
+                  const p = used(current.payload);
+                  if (p.kind !== "login") return null;
+                  const login = p.login;
                   return (
                     <button onClick={() => guard(() => void performAutoType(login).catch((e) => ctx.error(t("Saisie automatique : {0}", errorMessage(e)))))} disabled={login.autoType?.enabled === false} className="btn btn-ghost btn-icon" title={login.autoType?.enabled === false ? t("Saisie automatique désactivée pour cet identifiant") : t("Saisie automatique : GuiVault se réduit et le tape dans la fenêtre d'avant")} aria-label={t("Saisie automatique")}><IconKeyboard size={15} /></button>
                   );
@@ -848,7 +859,11 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
                             })()}
                           </div>
                           <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-[var(--c-text-muted)] max-md:justify-center max-md:text-[14px]">
-                            {current.payload.kind === "login" && current.payload.login.uris[0]?.uri && <><a href={current.payload.login.uris[0].uri} target="_blank" rel="noopener noreferrer" className="max-w-[260px] truncate">{uriHost(current.payload.login.uris[0].uri)}</a><span>·</span></>}
+                            {(() => {
+                              const p = used(current.payload);
+                              const uri = p.kind === "login" ? p.login.uris[0]?.uri : undefined;
+                              return uri && <><a href={uri} target="_blank" rel="noopener noreferrer" className="max-w-[260px] truncate">{uriHost(uri)}</a><span>·</span></>;
+                            })()}
                             <span>{capitalize(KIND_LABELS[current.payload.kind])}</span>{current.ok && current.restricted && <><span>·</span><span className="tag" title={t("Réservé à certains membres de ce vault, chiffré sous sa propre clé.")}>{t("lecture restreinte")}</span></>}{(rights.rules.get(current.id)?.length ?? 0) > 0 && <><span>·</span><span className="tag" title={itemWritable ? t("Des règles changent qui peut modifier cet élément.") : t("Les droits de cet élément ne vous permettent pas de le modifier.")}>{itemWritable ? t("droits particuliers") : t("lecture seule pour vous")}</span></>}
                             <span>·</span>
                             <span title={t("{0} · révision {1}", formatWhen(current.updatedAt), current.revision)}>{t("Modifié")} {formatAgo(current.updatedAt)}</span>
@@ -859,11 +874,12 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
                         <div className="card flex flex-wrap items-center gap-3 px-4 py-3.5">
                           <IconLock size={18} className="shrink-0 text-[var(--c-text-muted)]" />
                           <span className="min-w-0 flex-1 text-[13.5px]">{t("Protégé par le mot de passe maître")}</span>
-                          <button onClick={() => void ask(current.payload).then((ok) => ok && setUnlocks((n) => n + 1))} className="btn btn-primary">{t("Afficher")}</button>
+                          <button onClick={() => void ask(used(current.payload)).then((ok) => ok && setUnlocks((n) => n + 1))} className="btn btn-primary">{t("Afficher")}</button>
                         </div>
                       ) : (<>
+                      <ReferenceNotice unresolved={resolved.get(current.payload)?.unresolved} />
                       {(() => {
-                        const p = current.payload;
+                        const p = used(current.payload);
                         const secret = primarySecret(p);
                         const user = primaryUser(p);
                         const totp = p.kind === "login" ? p.login.totp : null;
@@ -882,7 +898,7 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
                       {/* Large : la colonne « Sécurité » à droite ; sinon sous la fiche. */}
                       <div className="grid items-start gap-6 min-[1500px]:grid-cols-[minmax(0,1fr)_300px]">
                         <div className="flex min-w-0 flex-col gap-6">
-                          <ItemView payload={current.payload} index={index} withoutOrganisation />
+                          <ItemView payload={used(current.payload)} index={index} withoutOrganisation />
                           {isSecret(current.payload) && (
                             <AttachmentsPanel key={current.id} vault={vault} item={current} writable={itemWritable} offline={!!ctx.session.offline} session={ctx.session} onChanged={() => void load()} notify={ctx.notify} error={ctx.error} />
                           )}
@@ -950,7 +966,12 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
         />
       )}
       {merging.dialog}
-      {sharing && current?.ok && isSecret(current.payload) && <ShareLinkDialog session={ctx.session} item={current.payload} onClose={closeSharing} />}
+      {/* Le lien emporte les valeurs, pas les références : sans le vault,
+          elles ne se résoudraient pas. */}
+      {sharing && current?.ok && (() => {
+        const p = used(current.payload);
+        return isSecret(p) && <ShareLinkDialog session={ctx.session} item={p} onClose={closeSharing} />;
+      })()}
       {history && current && (
         <ItemHistory
           vault={vault}

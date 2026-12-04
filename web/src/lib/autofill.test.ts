@@ -35,6 +35,16 @@ describe("buildAutofillIndex", () => {
     expect(index.entries.map((e) => e.id)).toEqual(["forum"]);
   });
 
+  it("confie les valeurs des références {REF:…}, rien de ce qui lit un élément protégé", () => {
+    const index = buildAutofillIndex(session, [
+      login("ldap", { username: "jdupont", password: "s3cret" }),
+      login("coffre", { username: "admin", password: "caché", reprompt: true }),
+      login("intranet", { username: "{REF:U@I:ldap}", password: "{REF:P@I:ldap}" }),
+      login("console", { username: "root", password: "{REF:P@I:coffre}" }),
+    ]);
+    expect(index.entries.map((e) => [e.id, e.username, e.password])).toEqual([["ldap", "jdupont", "s3cret"], ["intranet", "jdupont", "s3cret"]]);
+  });
+
   it("nomme un coffre local par son dossier", () => {
     const local = { user: { email: "local" }, local: { path: "/data/coffres/Mon coffre.guivault" } } as unknown as SessionState;
     expect(buildAutofillIndex(local, []).label).toBe("Mon coffre");

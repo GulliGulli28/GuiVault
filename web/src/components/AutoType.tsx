@@ -9,6 +9,7 @@
  * - `AutoTypeSettings` : Paramètres › Saisie automatique. */
 import { useReprompt } from "./Reprompt";
 import { needsReprompt } from "../lib/reprompt";
+import { forUse, resolveAll } from "../lib/references";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PageContext } from "../App";
 import { errorMessage } from "../lib/api";
@@ -34,8 +35,14 @@ async function allLogins(vaults: VaultView[], onError: (m: string) => void): Pro
   await Promise.all(
     vaults.map(async (vault) => {
       try {
-        for (const it of (await loadItems(vault)).items) {
-          if (it.ok && it.payload.kind === "login") out.push({ vault, login: it.payload.login });
+        // Les références `{REF:…}` résolues dans leur vault : c'est la
+        // valeur qui se tape (et un identifiant qui lit un élément protégé
+        // l'est aussi, `resolveForUse`).
+        const payloads = (await loadItems(vault)).items.flatMap((it) => (it.ok ? [it.payload] : []));
+        const resolved = resolveAll(payloads);
+        for (const raw of payloads) {
+          const p = forUse(resolved, raw);
+          if (p.kind === "login") out.push({ vault, login: p.login });
         }
       } catch (e) {
         onError(`${vault.name} : ${errorMessage(e)}`);

@@ -93,6 +93,41 @@ les stocke, les importe, les exporte et les affiche ; une page web ne peut
 pas jouer l'authentificateur WebAuthn, donc ni en créer ni s'en servir.
 C'est le rôle d'un client natif (Guiterm) ou d'une extension.
 
+### Références entre champs
+
+Un champ texte peut contenir `{REF:<voulu>@<cherché>:<texte>}`, la syntaxe
+de KeePass (`web/src/lib/references.ts`). Par exemple, `{REF:P@I:<id>}` dans
+un mot de passe vaut le mot de passe de l'élément `<id>` : un mot de passe
+partagé par plusieurs identifiants n'est tenu qu'à un seul endroit.
+
+| Lettre | Voulu | Cherché |
+|---|---|---|
+| `T` | nom | nom contenant le texte |
+| `U` | utilisateur (identifiant, compte, identité ; `keyId` d'une clé d'API) | idem |
+| `P` | mot de passe (identifiant, compte ; `secret` d'une clé d'API) | idem |
+| `A` | première adresse d'un identifiant, `url` d'une clé d'API | idem |
+| `N` | notes (contenu d'une note) | idem |
+| `I` | id | id exact, avec ou sans tirets, sans casse (un UUID KeePass en 32 caractères hexadécimaux) |
+| `O` | — | un champ personnalisé contenant le texte |
+
+Une recherche autre que `I` prend le premier élément, par nom, dont le
+champ contient le texte (casse comprise, comme KeePass).
+
+L'item garde le texte de la référence : c'est ce que montre et réécrit le
+formulaire, ce qu'exportent les exports et ce que lisent `gv` et Guiterm.
+La valeur est résolue au moment de s'en servir : fiche, liste, copie,
+remplissage de l'extension et d'Android, saisie automatique, lien de
+partage (qui emporte la valeur). Les séquences de saisie automatique ne
+sont pas résolues ; leurs `{USERNAME}` et `{PASSWORD}` prennent déjà la
+valeur.
+
+La résolution se fait **dans le même vault** seulement, parmi les éléments
+qu'on a pu ouvrir : un élément restreint qu'on ne lit pas n'y est pas. Un
+élément qui lit un élément protégé (`reprompt`) est protégé lui aussi. Une
+référence s'arrête à 12 niveaux. Une référence sans cible, circulaire ou
+trop profonde reste telle quelle, et la fiche le signale. La santé juge
+le secret sur l'élément visé, pas sur ceux qui le référencent.
+
 ## Exports
 
 - **GuiVault JSON** (`format: "guivault-export"`, `version: 1`) : `vault
@@ -127,8 +162,9 @@ Settings` de l'ancien KeePassXC) ; historique des mots de passe ; saisie
 automatique (séquence, fenêtres associées, désactivée) ; expiration (en
 champ « Expiration (KeePass) ») ; pièces jointes (envoyées chiffrées après
 l'élément). Les groupes deviennent des dossiers ; la corbeille de la base
-n'est pas importée ; une référence `{REF:…}` est gardée telle quelle, avec un
-avertissement. Tests contre de vraies bases écrites par KeePass 2.61
+n'est pas importée. Une référence `{REF:…@I:…}` vise l'élément importé
+(l'UUID KeePass est remplacé par son id) ; celle qui ne trouve pas sa cible
+dans la base est gardée telle quelle, avec un avertissement. Tests contre de vraies bases écrites par KeePass 2.61
 (`web/src/lib/fixtures/kdbx/`, régénérées par `make.ps1` : KeePassLib depuis
 PowerShell 5.1 — script en UTF-8 avec BOM).
 

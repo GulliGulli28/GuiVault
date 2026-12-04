@@ -8,6 +8,8 @@ import type { VaultItem } from "./allItems";
 import { autofillBridge, type AutofillIndex, type AutofillTotp } from "./platform";
 import { base32Encode, parseTotp } from "./totp";
 import type { SessionState } from "./session";
+import type { Payload } from "./types";
+import { forUse, resolveAll } from "./references";
 import { t } from "./i18n";
 
 export { autofillBridge };
@@ -24,12 +26,18 @@ export function autofillTotp(totp: string | null | undefined): AutofillTotp | un
  * les adresses « jamais » n'en sortent pas. */
 export function buildAutofillIndex(session: SessionState, items: VaultItem[]): AutofillIndex {
   const entries: AutofillIndex["entries"] = [];
+  // Les références `{REF:…}` résolues dans leur vault (`lib/references.ts`).
+  const byVault = new Map<string, Payload[]>();
+  for (const { vault, item } of items) byVault.set(vault.id, [...(byVault.get(vault.id) ?? []), item.payload]);
+  const resolved = new Map([...byVault.values()].flatMap((list) => [...resolveAll(list)]));
   for (const { vault, item } of items) {
-    if (item.payload.kind !== "login") continue;
-    const l = item.payload.login;
+    const p = forUse(resolved, item.payload);
+    if (p.kind !== "login") continue;
+    const l = p.login;
     if (!l.username && !l.password) continue;
-    // Protégé (`reprompt`) : le remplissage d'Android ne demande pas le mot
-    // de passe maître, il n'en reçoit donc rien.
+    // Protégé (`reprompt`, ou lisant un élément protégé) : le remplissage
+    // d'Android ne demande pas le mot de passe maître, il n'en reçoit donc
+    // rien.
     if (l.reprompt) continue;
     entries.push({
       id: item.id,

@@ -12,6 +12,7 @@ import type { PageContext } from "../App";
 import { errorMessage, supports } from "../lib/api";
 import { autoTypeBridge, sshAgentBridge } from "../lib/platform";
 import { copyText } from "../lib/clipboard";
+import { forUse, resolveAll } from "../lib/references";
 import { indexItems, matchesQuery, toEntities } from "../lib/entities";
 import { primarySecret, primaryUser, withArticle } from "../lib/items";
 import { vaultColor } from "../lib/vaultColors";
@@ -94,8 +95,11 @@ export function SearchPalette({ ctx, onClose }: { ctx: PageContext; onClose: () 
   const items = useMemo<Entry[]>(() => {
     const out: Entry[] = [];
     for (const v of vaults) {
-      const decoded = cache.get(v.id) ?? [];
-      const icons = indexItems(decoded).icons;
+      const raw = cache.get(v.id) ?? [];
+      const icons = indexItems(raw).icons;
+      // Copier d'ici : les références `{REF:…}` résolues dans leur vault.
+      const resolved = resolveAll(raw.flatMap((d) => (d.ok ? [d.payload] : [])));
+      const decoded = raw.map((d) => (d.ok && resolved.has(d.payload) ? { ...d, payload: forUse(resolved, d.payload) } : d));
       const payloads = new Map(decoded.filter((d) => d.ok).map((d) => [d.id, (d as DecodedItem & { ok: true }).payload]));
       for (const entity of toEntities(decoded)) {
         const payload = payloads.get(entity.id);
