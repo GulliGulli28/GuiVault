@@ -363,15 +363,23 @@ fn percent_decode(s: &str) -> Result<String> {
 }
 
 /// La valeur d'une référence.
+/// Ses références `{REF:…}` résolues ; une qui ne se résout pas dans le
+/// champ lu est une erreur — un script ne doit pas recevoir `{REF:…}` pour
+/// un mot de passe.
 pub fn resolve(opened: &Opened, r: &SecretRef) -> Result<String> {
-    let entry = opened.find(r.vault.as_deref(), &r.item)?;
+    let found = opened.find(r.vault.as_deref(), &r.item)?;
+    let (entry, unresolved) = opened.for_use(found);
     let field = match &r.field {
         Some(f) => f.clone(),
         None => vault::default_field(&entry.kind)
             .ok_or_else(|| anyhow!("« {} » ({}) : précisez le champ à lire", entry.name, entry.kind))?
             .to_string(),
     };
-    vault::field(entry, &field)
+    let value = vault::field(&entry, &field)?;
+    if let Some(u) = unresolved.iter().find(|u| value.contains(&u.reference.token)) {
+        bail!(vault::unresolved_text(&entry.name, u));
+    }
+    Ok(value)
 }
 
 /// Les variables d'environnement dont la valeur est une référence `gv://`,
@@ -782,7 +790,10 @@ pub fn aws_credential_process(opened: &Opened, target: &str) -> Result<String> {
             field: None,
         }
     };
-    let entry = opened.find(r.vault.as_deref(), &r.item)?;
+    let (entry, unresolved) = opened.for_use(opened.find(r.vault.as_deref(), &r.item)?);
+    if let Some(u) = unresolved.first() {
+        bail!(vault::unresolved_text(&entry.name, u));
+    }
     if entry.kind != "aws" {
         bail!("« {} » n'est pas un accès AWS ({})", entry.name, entry.kind);
     }
@@ -809,10 +820,15 @@ pub fn git_credential(opened: &Opened, input: &str) -> Option<String> {
     let host = attrs.get("host")?.to_lowercase();
     let protocol = attrs.get("protocol").map(|p| p.to_lowercase());
     let user = attrs.get("username").copied();
-    let mut candidates: Vec<(&str, &str, &str)> = opened
+    // Les identifiants tels qu'on s'en sert : références résolues.
+    let logins: Vec<vault::Entry> = opened
         .entries
         .iter()
         .filter(|e| e.kind == "login")
+        .map(|e| opened.for_use(e).0)
+        .collect();
+    let mut candidates: Vec<(&str, &str, &str)> = logins
+        .iter()
         .filter_map(|e| {
             let l = vault::entity(&e.payload)?;
             let matches = l["uris"].as_array()?.iter().filter_map(|u| u["uri"].as_str()).any(|u| {

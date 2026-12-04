@@ -249,15 +249,28 @@ fn seed(server: &Server, email: &str, password: &str) -> (gc::SymmetricKey, Uuid
     assert_eq!(res.status(), 201);
     let login: LoginResponse = res.json().unwrap();
     let put = |kind: &str, entity_key: &str, entity: Value| {
-        put_item(server, &login.tokens.access_token, &key, vid, kind, entity_key, entity);
+        put_item(server, &login.tokens.access_token, &key, vid, kind, entity_key, entity)
     };
-    put(
+    let github = put(
         "login",
         "login",
         json!({ "name": "GitHub", "username": "alice", "password": "gh-pass",
         "uris": [{ "uri": "https://github.com" }], "totp": "JBSWY3DPEHPK3PXP",
         "fields": [{ "name": "Recovery", "value": "rc-1", "type": "hidden" }],
         "futureField": { "from": "a newer client" } }),
+    );
+    // Des références `{REF:…}` : par id (sans tirets) et par nom.
+    put(
+        "login",
+        "login",
+        json!({ "name": "Miroir", "username": "{REF:U@T:GitHub}",
+        "password": format!("pré-{{REF:P@I:{}}}", github.simple()),
+        "uris": [{ "uri": "https://mirror.example" }] }),
+    );
+    put(
+        "login",
+        "login",
+        json!({ "name": "Cassé", "username": "c", "password": "{REF:P@I:00000000000000000000000000000000}" }),
     );
     put(
         "login",
@@ -326,6 +339,14 @@ fn gv_end_to_end() {
     .unwrap_err();
     assert!(err.to_string().contains("plusieurs éléments"), "{err}");
 
+    // Les références `{REF:…}` se résolvent dans le vault ; une sans cible
+    // est une erreur, pas le texte de la référence.
+    assert_eq!(get("gv://Personnel/Miroir/password").unwrap(), "pré-gh-pass");
+    assert_eq!(get("gv://Personnel/Miroir/username").unwrap(), "alice");
+    let err = get("gv://Personnel/Cassé").unwrap_err().to_string();
+    assert!(err.contains("référence sans cible"), "{err}");
+    assert_eq!(get("gv://Personnel/Cassé/username").unwrap(), "c");
+
     // `gv run` : seules les valeurs gv:// changent.
     let env = vec![
         ("DB".to_string(), "gv://Stripe".to_string()),
@@ -356,6 +377,10 @@ fn gv_end_to_end() {
     );
     assert!(git("protocol=https\nhost=github.com\nusername=carol\n").is_none());
     assert!(git("protocol=https\nhost=example.org\n").is_none());
+    assert_eq!(
+        git("protocol=https\nhost=mirror.example\n").unwrap(),
+        "username=alice\npassword=pré-gh-pass\n"
+    );
 
     // Le binaire lui-même.
     let gv = |args: &[&str], envs: &[(&str, &str)]| {
@@ -802,7 +827,7 @@ fn gv_recovers_without_a_server() {
     assert!(rec.warnings.is_empty(), "{:?}", rec.warnings);
     assert_eq!(rec.vaults.len(), 1, "seulement les vaults de ce compte");
     assert_eq!(rec.vaults[0].name, "Personnel");
-    assert_eq!(rec.item_count(), 8);
+    assert_eq!(rec.item_count(), 10);
     assert_eq!(rec.vaults[0].files.len(), 1);
     assert_eq!(rec.vaults[0].files[0].data, scan);
 
@@ -866,7 +891,7 @@ fn gv_recovers_without_a_server() {
         &format!("{pw}\n"),
     );
     assert!(ok, "{err}");
-    assert!(err.contains("8 élément(s), 1 pièce(s) jointe(s)"), "{err}");
+    assert!(err.contains("10 élément(s), 1 pièce(s) jointe(s)"), "{err}");
     assert!(dir.join("cli").join("Personnel.json").is_file());
 
     // Un export en clair se relit sans mot de passe ; un export chiffré
@@ -890,7 +915,7 @@ fn gv_recovers_without_a_server() {
     std::fs::write(&export_path, encrypted.to_string()).unwrap();
     assert!(recover::from_export(&export_path, Some("faux")).is_err());
     let rec = recover::from_export(&export_path, Some("mot de passe d'export")).unwrap();
-    assert_eq!(rec.item_count(), 8);
+    assert_eq!(rec.item_count(), 10);
 
     // Un coffre local : le même contenu, dans un dossier.
     let coffre = dir.join("coffre");

@@ -21,6 +21,8 @@ import { AccountButton, LinkedAccount } from "./AccountLink";
 import { withAccount, withoutAccount } from "../../lib/accounts";
 import { renderIcon, siteOf } from "../../lib/siteIcon";
 import { t, translated } from "../../lib/i18n";
+import { hasReferences } from "../../lib/references";
+import { ReferenceButton, ReferenceHint } from "./ReferencePicker";
 
 const MATCH_LABELS: Record<UriMatch, string> = translated({ domain: "domaine", host: "hôte", startsWith: "commence par", exact: "exact", regex: "expression régulière", never: "jamais" });
 
@@ -89,15 +91,19 @@ export function LoginForm({ initial, index, defaultGroupId, onSave, onCancel }: 
               <input value={login.username} onChange={(e) => setLogin({ ...login, username: e.target.value })} autoComplete="off" className="input input-mono" />
             </Field>
             <AccountButton accounts={index.accounts} onChange={linkTo} />
+            <ReferenceButton index={index} selfId={login.id} wanted="U" onPick={(username) => setLogin({ ...login, username })} />
           </div>
+          <ReferenceHint value={login.username} index={index} self={{ kind: "login", login }} />
           <div>
             <div className="flex items-end gap-1.5">
               <Field label={t("Mot de passe")} className="min-w-0 flex-1">
                 <PasswordInput value={login.password} onChange={(password) => setLogin({ ...login, password })} autoComplete="new-password" />
               </Field>
               <button type="button" onClick={() => setShowGenerator((g) => !g)} aria-pressed={showGenerator} className={`btn btn-icon ${showGenerator ? "btn-toggled" : "btn-secondary"}`} title={t("Générer un mot de passe")} aria-label={t("Générer un mot de passe")}><IconDice size={14} /></button>
+              <ReferenceButton index={index} selfId={login.id} wanted="P" onPick={(password) => setLogin({ ...login, password })} />
             </div>
-            <PasswordStrength password={login.password} className="mt-1" />
+            <ReferenceHint value={login.password} index={index} self={{ kind: "login", login }} />
+            {!hasReferences(login.password) && <PasswordStrength password={login.password} className="mt-1" />}
             {showGenerator && (
               <div className="card mt-2 p-3">
                 <GeneratorPanel compact onUse={(v) => { setLogin({ ...login, password: v }); setShowGenerator(false); }} />

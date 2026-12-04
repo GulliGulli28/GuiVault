@@ -14,6 +14,8 @@ path = "src/main.rs"
 [dependencies]
 guivault-crypto.workspace = true
 guivault-protocol.workspace = true
+# Les références `{REF:…}` entre champs, résolues comme le web.
+guivault-items.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
@@ -34,7 +36,5 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 [dev-dependencies]
 guivault-server = { path = "../guivault-server" }
 guivault-local = { path = "../guivault-local" }
-# Ce que `gv set` écrit, relu avec les types des clients (`tests/cli.rs`).
-guivault-items = { path = "../guivault-items" }
 tokio.workspace = true
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres"] }

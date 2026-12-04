@@ -9,6 +9,8 @@ import { PasswordInput } from "../ui";
 import { Field, FormShell, useSeed } from "./common";
 import { SecretFooter, SecretHeader } from "./SecretBits";
 import { t } from "../../lib/i18n";
+import { hasReferences } from "../../lib/references";
+import { ReferenceButton, ReferenceHint } from "./ReferencePicker";
 
 /** Un compte enregistré (LDAP, compte de service) : ce que des
  * identifiants et des hôtes du vault reprennent (`lib/accounts.ts`). */
@@ -38,17 +40,25 @@ export function AccountForm({ initial, index, defaultGroupId, onSave, onCancel }
       validate={() => (!account.name.trim() ? t("Le nom est obligatoire.") : !account.username.trim() ? t("L'utilisateur est obligatoire.") : null)}
     >
       <SecretHeader value={account} onChange={setAccount} placeholder={t("LDAP, compte de service…")} />
-      <Field label={t("Utilisateur")}>
-        <input value={account.username} onChange={(e) => setAccount({ ...account, username: e.target.value })} autoComplete="off" className="input input-mono" />
-      </Field>
+      <div>
+        <div className="flex items-end gap-1.5">
+          <Field label={t("Utilisateur")} className="min-w-0 flex-1">
+            <input value={account.username} onChange={(e) => setAccount({ ...account, username: e.target.value })} autoComplete="off" className="input input-mono" />
+          </Field>
+          <ReferenceButton index={index} selfId={account.id} wanted="U" onPick={(username) => setAccount({ ...account, username })} />
+        </div>
+        <ReferenceHint value={account.username} index={index} self={{ kind: "account", account }} />
+      </div>
       <div>
         <div className="flex items-end gap-1.5">
           <Field label={t("Mot de passe")} className="min-w-0 flex-1">
             <PasswordInput value={account.password} onChange={(password) => setAccount({ ...account, password })} autoComplete="new-password" />
           </Field>
           <button type="button" onClick={() => setShowGenerator((g) => !g)} aria-pressed={showGenerator} className={`btn btn-icon ${showGenerator ? "btn-toggled" : "btn-secondary"}`} title={t("Générer un mot de passe")} aria-label={t("Générer un mot de passe")}><IconDice size={14} /></button>
+          <ReferenceButton index={index} selfId={account.id} wanted="P" onPick={(password) => setAccount({ ...account, password })} />
         </div>
-        <PasswordStrength password={account.password} className="mt-1" />
+        <ReferenceHint value={account.password} index={index} self={{ kind: "account", account }} />
+        {!hasReferences(account.password) && <PasswordStrength password={account.password} className="mt-1" />}
         {showGenerator && (
           <div className="card mt-2 p-3">
             <GeneratorPanel compact onUse={(v) => { setAccount({ ...account, password: v }); setShowGenerator(false); }} />

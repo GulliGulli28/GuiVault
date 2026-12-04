@@ -50,6 +50,14 @@ Sinon : `password`, `username`, `totp` (le code du moment), `uri`, `notes`,
 n'importe quel champ de l'élément en kebab-case (`access-key-id`,
 `key-id`, `port`…) ou un champ personnalisé par son nom.
 
+Un champ qui contient une référence KeePass `{REF:P@I:<id>}` vaut la
+valeur visée, résolue dans le même vault comme l'interface web
+([`ITEMS.md`](ITEMS.md), « Références entre champs ») — `get`, `run`,
+`aws credential-process` et `git-credential`. Une référence sans cible,
+circulaire ou trop profonde dans le champ lu est une erreur : `gv` ne
+rend jamais le texte de la référence à la place du secret. `gv set` écrit
+le champ tel quel : y mettre une référence la garde.
+
 ## Écrire
 
 `gv set` modifie un champ d'un élément qui existe, avec les mêmes noms que

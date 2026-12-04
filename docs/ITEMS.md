@@ -114,10 +114,18 @@ Une recherche autre que `I` prend le premier élément, par nom, dont le
 champ contient le texte (casse comprise, comme KeePass).
 
 L'item garde le texte de la référence : c'est ce que montre et réécrit le
-formulaire, ce qu'exportent les exports et ce que lisent `gv` et Guiterm.
+formulaire, ce qu'exportent les exports et ce que lit Guiterm. Le
+formulaire l'insère sans taper d'id (le bouton « Reprendre la valeur d'un
+autre élément » à côté de l'utilisateur et du mot de passe d'un
+identifiant ou d'un compte, de l'identifiant et du secret d'une clé d'API :
+on choisit le champ et l'élément), et dit sous le champ d'où vient la
+valeur — la valeur elle-même seulement si elle n'est pas secrète.
 La valeur est résolue au moment de s'en servir : fiche, liste, copie,
 remplissage de l'extension et d'Android, saisie automatique, lien de
-partage (qui emporte la valeur). Les séquences de saisie automatique ne
+partage (qui emporte la valeur), `gv` (`get`, `run`, AWS, Git ; une
+référence qui ne se résout pas y est une erreur). Le miroir Rust de
+`references.ts` est `guivault-items::references`, pour Guiterm le jour où
+il s'en servira. Les séquences de saisie automatique ne
 sont pas résolues ; leurs `{USERNAME}` et `{PASSWORD}` prennent déjà la
 valeur.
 

@@ -20,6 +20,8 @@
 //! Intégration Guiterm (voir `docs/ITEMS.md`) : ajouter à son `Payload` les
 //! variantes `Login`, `Note`, `Card`, `Identity`, … en déléguant à ces types,
 //! ou déserialiser d'abord ici pour tout `kind` qu'il ne connaît pas.
+pub mod references;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;

@@ -2480,5 +2480,11 @@
  "Cet appareil ou une clé": "This device or a key",
  "Une passkey du compte, ajoutée dans l'interface web.": "An account passkey, added in the web interface.",
  "Impossible d'ouvrir la fenêtre du serveur.": "Could not open the server window.",
- "La page du serveur ne répond pas : est-il à jour ?": "The server page does not answer: is it up to date?"
+ "La page du serveur ne répond pas : est-il à jour ?": "The server page does not answer: is it up to date?",
+ "Reprendre la valeur d'un autre élément": "Use a value from another item",
+ "Champ repris": "Field to use",
+ "Rechercher un élément": "Search for an item",
+ "Aucun élément de ce vault n'a ce champ.": "No item in this vault has this field.",
+ "L'élément garde la référence : la valeur est reprise à chaque usage.": "The item keeps the reference: the value is read each time it is used.",
+ "{0} de « {1} »": "{0} from “{1}”"
 }

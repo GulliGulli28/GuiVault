@@ -5,6 +5,7 @@
 //! ait à les connaître un par un.
 use anyhow::{Result, anyhow, bail};
 use guivault_crypto as gc;
+use guivault_items::references as refs;
 use guivault_protocol::{Vault, VaultKind};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -213,6 +214,29 @@ impl Opened {
             || (v.kind == VaultKind::Personal && matches!(w.as_str(), "personal" | "personnel" | "perso"))
     }
 
+    /// L'élément tel qu'on s'en sert : ses références `{REF:…}` résolues
+    /// parmi les éléments ouverts **de son vault** (`docs/ITEMS.md`,
+    /// « Références entre champs »), comme l'interface web. Jamais pour
+    /// écrire : `gv set` garde la référence. Ce qui ne se résout pas reste
+    /// tel quel, et est rendu à côté.
+    pub fn for_use(&self, e: &Entry) -> (Entry, Vec<refs::Unresolved>) {
+        let pool: Vec<&Value> = self
+            .entries
+            .iter()
+            .filter(|x| x.vault == e.vault)
+            .map(|x| &x.payload)
+            .collect();
+        let r = refs::resolve_payload(&e.payload, &pool);
+        let entry = Entry {
+            vault: e.vault,
+            id: e.id,
+            kind: e.kind.clone(),
+            name: e.name.clone(),
+            payload: r.payload,
+        };
+        (entry, r.unresolved)
+    }
+
     /// Un élément par son id, ou son nom (sans tenir compte de la casse),
     /// dans un vault donné ou partout. Plusieurs de même nom : l'erreur les
     /// nomme, avec leur vault, pour choisir par l'id.
@@ -252,6 +276,16 @@ impl Opened {
                 )
             }
         }
+    }
+}
+
+/// Une référence qui ne se résout pas, dite.
+pub fn unresolved_text(name: &str, u: &refs::Unresolved) -> String {
+    let token = &u.reference.token;
+    match u.reason {
+        refs::Reason::Cycle => format!("« {name} » : référence circulaire {token}"),
+        refs::Reason::Depth => format!("« {name} » : références trop imbriquées {token}"),
+        refs::Reason::Missing => format!("« {name} » : référence sans cible dans son vault {token}"),
     }
 }
 

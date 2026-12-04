@@ -42,6 +42,8 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
   inconnus conservés (`flatten extra`), tout absent = défaut. Fixtures
   `tests/web-items.json` écrites par `GUIVAULT_WRITE_VECTORS=1 npx vitest
   run` : changer un type ici, c'est le changer là-bas, et régénérer.
+  `references.rs` : les `{REF:…}`, miroir de `web/src/lib/references.ts`
+  (même règle des deux côtés), dont se sert `gv`.
 - `crates/guivault-cli` — `gv`, le coffre en ligne de commande
   (`docs/CLI.md`) : une bibliothèque (`login`, `unlock`, `sync`, `resolve`,
   `aws_credential_process`, `git_credential`, `download_attachment`, `set`
@@ -264,7 +266,8 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
     `forUse` : fiche, copie, extension, Android, saisie automatique),
     jamais à l'écriture : **tout nouvel endroit qui se sert d'un secret
     prend l'élément résolu** ; le formulaire et les écritures, l'élément tel
-    quel.
+    quel. Le formulaire les insère par `forms/ReferencePicker.tsx` ; une
+    règle qui change ici change dans `guivault-items/src/references.rs`.
   - `lib/duplicates.ts` — les doublons (onglet « Doublons » de la santé,
     fusion par `MergeDuplicates`) et « Dupliquer » (copie sans pièces
     jointes ni passkeys).

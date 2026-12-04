@@ -16,7 +16,10 @@
  * pas). Résolu à l'usage (afficher, copier, remplir, taper :
  * `resolveForUse`), jamais à l'écriture : l'élément garde sa référence.
  * Une référence qu'on ne peut pas résoudre (introuvable, cycle, trop
- * profonde) reste telle quelle, et l'appelant le sait (`unresolved`). */
+ * profonde) reste telle quelle, et l'appelant le sait (`unresolved`).
+ *
+ * Miroir Rust : `crates/guivault-items/src/references.rs` (pour `gv`) — une
+ * règle qui change ici change là-bas. */
 import type { Payload, SecretKind } from "./types";
 
 /** Comme KeePass (`SprEngine`) : au-delà, on s'arrête. */

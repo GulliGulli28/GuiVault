@@ -432,9 +432,10 @@ L gros.
   automatique, lien de partage — jamais à l'écriture ; un élément qui lit
   un élément protégé l'est aussi ; l'import KeePass relie les UUID aux
   éléments importés ([`ITEMS.md`](ITEMS.md), « Références entre champs »).
-  Reste : insérer une référence depuis le formulaire (choisir l'élément et
-  le champ) et montrer la valeur résolue sous le champ ; `gv get` les
-  résout ; Guiterm, le jour où il affiche les secrets.
+  Le formulaire les insère (choisir le champ et l'élément) et dit sous le
+  champ d'où vient la valeur ; `gv` les résout (`get`, `run`, AWS, Git),
+  par `guivault-items::references`, le miroir Rust. Reste : Guiterm, le
+  jour où il affiche les secrets.
 - [x] **Feuille de secours imprimable** (Emergency Kit de 1Password) :
   Paramètres › Compte › « Feuille de secours » — coffre ou serveur et
   compte, empreinte, date, une case pour le mot de passe maître **à écrire

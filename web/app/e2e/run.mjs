@@ -464,6 +464,41 @@ scenario("compte enregistré : un identifiant le reprend et suit son mot de pass
   await shot(b, "3e-compte");
 });
 
+scenario("référence : un identifiant reprend le mot de passe d'un autre élément, choisi dans le formulaire", async (b) => {
+  await openNewMenu(b);
+  await (await b.$("//button[@role='menuitem'][normalize-space()='Identifiant']")).click();
+  await waitText(b, "Nouvel identifiant");
+  await fillField(b, "Nom", "Intranet e2e");
+  await fillField(b, "Utilisateur", "intranet-user");
+  // Deux boutons « reprendre » (utilisateur, mot de passe) : le second.
+  const refs = await b.$$('button[aria-label="Reprendre la valeur d\'un autre élément"]');
+  assert(refs.length === 2, `deux boutons de référence attendus, ${refs.length} trouvés`);
+  await b.execute((el) => el.click(), refs[1]);
+  await waitText(b, "la valeur est reprise à chaque usage");
+  const checked = await b.$("//button[@role='radio'][@aria-checked='true']");
+  assert((await checked.getText()).trim() === "Mot de passe", "le champ proposé d'abord n'est pas le mot de passe");
+  const target = await b.$("//div[@role='dialog']//button[.//span[normalize-space()='LDAP e2e']]");
+  await target.waitForExist({ timeout: 10_000, timeoutMsg: "le compte « LDAP e2e » n'est pas proposé" });
+  await b.execute((el) => el.click(), target);
+  await waitText(b, "Mot de passe de « LDAP e2e »");
+  await click(b, "Enregistrer");
+  await waitText(b, "« Intranet e2e » enregistré.");
+  // La fiche montre la valeur reprise…
+  const reveal = await b.$('button[aria-label="Révéler"]');
+  await reveal.waitForClickable({ timeout: 10_000, timeoutMsg: "bouton « Révéler » du mot de passe introuvable" });
+  await reveal.click();
+  await waitText(b, "ldap-v2-Secret!");
+  // … et le formulaire, la référence.
+  await click(b, "Modifier");
+  const kept = await b.execute(() => Array.from(document.querySelectorAll("input")).map((i) => i.value).find((v) => v.startsWith("{REF:P@I:")) ?? null);
+  assert(kept, "le mot de passe ne garde pas sa référence");
+  await waitText(b, "Mot de passe de « LDAP e2e »");
+  // « Annuler » existe deux fois (en-tête mobile, masqué ici) : le visible.
+  await b.execute(() => Array.from(document.querySelectorAll("button")).find((x) => x.textContent?.trim() === "Annuler" && x.offsetParent)?.click());
+  await button(b, "Modifier");
+  await shot(b, "3e-reference");
+});
+
 scenario("icônes des sites : l'application les demande au site, rangées chiffrées", async (b) => {
   // Un site sur ce poste : une page qui annonce son icône, et l'icône.
   const png = readFileSync(path.join(webRoot, "src", "assets", "logo.png"));
