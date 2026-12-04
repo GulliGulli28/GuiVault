@@ -7,7 +7,8 @@
 //! (`GUIVAULT_SESSION`), les clés du compte sur le disque, scellées sous
 //! elle. Les vaults sont gardés chiffrés en cache et resynchronisés quand
 //! il a plus de cinq minutes — ou pas, si le serveur ne répond pas : un
-//! secret se lit alors depuis le cache.
+//! secret se lit alors depuis le cache. `gv set` écrit un champ, comme le
+//! ferait l'interface web : toujours d'après le serveur, jamais le cache.
 pub mod api;
 pub mod recover;
 pub mod store;
@@ -21,6 +22,7 @@ use guivault_protocol::LoginRequest;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
+use uuid::Uuid;
 
 use crate::api::{Api, LoginStep};
 use crate::store::{Account, Cache, Home, SessionFile, VaultItems};
@@ -470,9 +472,23 @@ pub fn find_attachment(entry: &Entry, wanted: Option<&str>) -> Result<Attachment
     }
 }
 
+/// Un jeton d'accès, pris sous le verrou de synchronisation (le temps de
+/// le rafraîchir s'il le faut : les jetons tournent à chaque usage).
+fn access(home: &Home, account: &mut Account) -> Result<(Api, String)> {
+    let api = Api::new(&account.server)?;
+    let Some(_lock) = home.try_sync_lock()? else {
+        bail!("synchronisation en cours dans un autre `gv` : réessayez");
+    };
+    if let Some(fresh) = home.account()? {
+        *account = fresh;
+    }
+    let access = api.access_token(account)?;
+    home.save_account(account)?;
+    Ok((api, access))
+}
+
 /// Télécharge et déchiffre une pièce jointe du vault `vault`. Il faut le
-/// serveur : les fichiers ne sont pas dans le cache. Le verrou de
-/// synchronisation n'est tenu que le temps d'avoir un jeton d'accès.
+/// serveur : les fichiers ne sont pas dans le cache.
 pub fn download_attachment(
     home: &Home,
     account: &mut Account,
@@ -484,18 +500,7 @@ pub fn download_attachment(
         .ok()
         .and_then(|k| gc::SymmetricKey::from_slice(&k).ok())
         .ok_or_else(|| anyhow!("« {} » : clé de pièce jointe illisible", a.name))?;
-    let api = Api::new(&account.server)?;
-    let access = {
-        let Some(_lock) = home.try_sync_lock()? else {
-            bail!("synchronisation en cours dans un autre `gv` : réessayez");
-        };
-        if let Some(fresh) = home.account()? {
-            *account = fresh;
-        }
-        let access = api.access_token(account)?;
-        home.save_account(account)?;
-        access
-    };
+    let (api, access) = access(home, account)?;
     let count = gc::attachment_chunk_count(a.size);
     let mut out = Vec::with_capacity(a.size as usize);
     for i in 0..count {
@@ -515,6 +520,252 @@ pub fn download_attachment(
         bail!("« {} » : {} octets reçus au lieu de {}", a.name, out.len(), a.size);
     }
     Ok(out)
+}
+
+// ─── Écrire ─────────────────────────────────────────────────────────────────
+
+/// Ce que `gv set` a fait.
+#[derive(Debug, Default)]
+pub struct SetOutcome {
+    pub vault: String,
+    pub item: String,
+    /// Le champ écrit (celui par défaut s'il n'était pas donné).
+    pub field: String,
+    /// `false` : il avait déjà cette valeur, rien n'a été écrit.
+    pub changed: bool,
+    /// Un compte : ses copies réécrites (identifiants, hôtes du même vault).
+    pub copies: usize,
+    /// Les copies qui n'ont pas pu l'être : elles restent en arrière, et
+    /// l'interface web le montre sur leur fiche.
+    pub warnings: Vec<String>,
+}
+
+/// Écrit `value` dans un champ d'un élément existant (`gv set`), d'après ce
+/// que sert le serveur à l'instant (jamais d'après le cache) :
+///
+/// - porte le manifeste du vault, et refuse un vault en écart (comme
+///   l'interface web, tant qu'on n'en a pas pris acte) ;
+/// - scelle un élément restreint sous sa clé propre, jamais celle du vault ;
+/// - laisse le serveur juger des droits (rôle, règles de l'élément) ; un
+///   lecteur est arrêté avant ;
+/// - un élément protégé (`reprompt`) redemande le mot de passe maître :
+///   sans `reprompt` (pas de terminal), il est refusé ;
+/// - modifié entre-temps, l'élément est relu et le changement rejoué sur sa
+///   version du serveur (il ne touche qu'un champ, comme `changeItem`) ;
+/// - un compte réécrit ensuite ses copies.
+pub fn set(
+    home: &Home,
+    account: &mut Account,
+    unlocked: &gc::UnlockedAccount,
+    r: &SecretRef,
+    value: &str,
+    reprompt: Option<&dyn Prompt>,
+) -> Result<SetOutcome> {
+    if value.is_empty() {
+        bail!("valeur vide : rien n'est écrit (gv set ne vide pas un champ)");
+    }
+    let cache = sync(home, account)?;
+    let opened = open(home, account, unlocked, &cache)?;
+    let entry = opened.find(r.vault.as_deref(), &r.item)?;
+    let field = match &r.field {
+        Some(f) => f.clone(),
+        None => vault::default_field(&entry.kind)
+            .ok_or_else(|| anyhow!("« {} » ({}) : précisez le champ à écrire", entry.name, entry.kind))?
+            .to_string(),
+    };
+    let (vault_id, item_id) = (opened.vaults[entry.vault].id, entry.id);
+    let mut out = SetOutcome {
+        vault: opened.vaults[entry.vault].name.clone(),
+        item: entry.name.clone(),
+        field: field.clone(),
+        ..Default::default()
+    };
+    // Un champ ou une valeur refusés le sont avant qu'on demande quoi que ce
+    // soit.
+    vault::set_field(&entry.payload, &field, value, "")?;
+    let confirmed = vault::is_reprompt(&entry.payload) && confirm_reprompt(account, &entry.name, reprompt)?;
+
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let written = write_item(home, account, unlocked, vault_id, item_id, |p| {
+        if vault::is_reprompt(p) && !confirmed {
+            bail!("« {} » est devenu protégé entre-temps : relancez gv set", out.item);
+        }
+        vault::set_field(p, &field, value, &now)
+    })?;
+    out.changed = written.is_some();
+
+    // Un compte : ses copies suivent (`syncLinked` de l'interface web).
+    if let Some(p) = written.filter(|p| p["kind"] == "account") {
+        let account_entity = vault::entity(&p).cloned().unwrap_or_default();
+        let cache = sync(home, account)?;
+        let opened = open(home, account, unlocked, &cache)?;
+        let account_id = item_id.to_string();
+        let copies: Vec<(Uuid, String)> = opened
+            .entries
+            .iter()
+            .filter(|e| opened.vaults[e.vault].id == vault_id)
+            .filter(|e| vault::linked_account_id(&e.payload) == Some(account_id.as_str()))
+            .map(|e| (e.id, e.name.clone()))
+            .collect();
+        for (id, name) in copies {
+            let res = write_item(home, account, unlocked, vault_id, id, |p| {
+                // Détaché entre-temps : plus rien à faire.
+                Ok(if vault::linked_account_id(p) == Some(account_id.as_str()) {
+                    vault::with_account(p, &account_entity)
+                } else {
+                    None
+                })
+            });
+            match res {
+                Ok(Some(_)) => out.copies += 1,
+                Ok(None) => {}
+                Err(e) => out
+                    .warnings
+                    .push(format!("« {name} » garde l'ancienne copie du compte : {e:#}")),
+            }
+        }
+    }
+    // Le cache suit ; s'il ne peut pas, la prochaine lecture le relira.
+    let _ = sync(home, account);
+    Ok(out)
+}
+
+fn confirm_reprompt(account: &Account, name: &str, prompt: Option<&dyn Prompt>) -> Result<bool> {
+    let Some(p) = prompt else {
+        bail!(
+            "« {name} » est protégé (« Redemander le mot de passe maître ») : gv set le redemande sur le terminal, \
+             et il n'y en a pas"
+        );
+    };
+    unlock_with_password(account, p)
+        .map_err(|_| anyhow!("« {name} » est protégé : mot de passe maître incorrect, rien n'est écrit"))?;
+    Ok(true)
+}
+
+/// Les refus après lesquels on relit le serveur et on recommence : quelqu'un
+/// a écrit entre notre lecture et notre écriture.
+const RETRY_ON: &[&str] = &["revision_mismatch", "manifest_conflict", "manifest_required"];
+
+/// Écrit un item d'après sa version du serveur : `edit` reçoit le payload
+/// déchiffré et rend le nouveau (`None` : rien à faire). Rend ce qui a été
+/// écrit. Sur un conflit, relit et rejoue `edit` (trois essais).
+fn write_item(
+    home: &Home,
+    account: &mut Account,
+    unlocked: &gc::UnlockedAccount,
+    vault_id: Uuid,
+    item_id: Uuid,
+    edit: impl Fn(&Value) -> Result<Option<Value>>,
+) -> Result<Option<Value>> {
+    let vid = vault_id.to_string();
+    let iid = item_id.to_string();
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let cache = sync(home, account)?;
+        let opened = open(home, account, unlocked, &cache)?;
+        let v = cache
+            .vaults
+            .iter()
+            .find(|v| v.id == vault_id)
+            .ok_or_else(|| anyhow!("ce vault n'est plus accessible"))?;
+        let vault_name = opened
+            .vaults
+            .iter()
+            .find(|o| o.id == vault_id)
+            .map_or_else(|| vid.clone(), |o| o.name.clone());
+        if !v.role.can_write_items() {
+            bail!("vault « {vault_name} » : lecture seule (rôle {})", v.role.as_str());
+        }
+        if opened.problems.iter().any(|(id, _)| *id == vault_id) {
+            bail!(
+                "vault « {vault_name} » : il ne correspond pas à son manifeste — rien n'y est écrit d'ici tant \
+                 qu'on n'en a pas pris acte depuis l'interface web"
+            );
+        }
+        let entry = opened
+            .entries
+            .iter()
+            .find(|e| e.id == item_id && opened.vaults[e.vault].id == vault_id)
+            .ok_or_else(|| anyhow!("l'élément {iid} n'est plus dans « {vault_name} » (supprimé ou déplacé ?)"))?;
+        let Some(payload) = edit(&entry.payload)? else {
+            return Ok(None);
+        };
+        let stored = cache
+            .items
+            .get(&vault_id)
+            .ok_or_else(|| anyhow!("vault « {vault_name} » : items absents du cache"))?;
+        let item = stored
+            .items
+            .iter()
+            .find(|i| i.id == item_id)
+            .ok_or_else(|| anyhow!("l'élément {iid} n'est plus dans « {vault_name} »"))?;
+        let vault_key = gc::unwrap_vault_key(unlocked, &vid, &v.wrapped_vault_key)?.key;
+        // Lecture restreinte (`docs/DROITS.md`) : sa clé propre, jamais
+        // celle du vault, que tous les membres ont.
+        let item_key = match (item.restricted, &item.item_key) {
+            (false, _) => None,
+            (true, None) => bail!(
+                "« {} » : élément à lecture restreinte, vous n'en êtes pas lecteur",
+                entry.name
+            ),
+            (true, Some(w)) => Some(gc::unwrap_item_key(unlocked, &vid, &iid, w)?.key),
+        };
+        let ciphertext = gc::seal_item(
+            item_key.as_ref().unwrap_or(&vault_key),
+            &vid,
+            &iid,
+            &item.item_type,
+            &serde_json::to_vec(&payload)?,
+        )?;
+        // Le manifeste servi avec ces items, plus cet item (`docs/MANIFESTE.md`).
+        // Sans manifeste servi, on écrit sans : si le vault en a reçu un
+        // entre-temps, le serveur refuse (`manifest_required`) et on relit.
+        let manifest = match &stored.manifest {
+            None => None,
+            Some(m) => {
+                let current = gc::open_manifest(&vault_key, &vid, &m.ciphertext)
+                    .map_err(|_| anyhow!("vault « {vault_name} » : manifeste illisible, rien n'est écrit"))?;
+                if current.counter != m.revision {
+                    bail!("vault « {vault_name} » : manifeste incohérent, rien n'est écrit");
+                }
+                let mut next = current.next(m.revision);
+                next.put(&iid, &ciphertext);
+                Some((next.counter, gc::seal_manifest(&vault_key, &vid, &next)?, m.revision))
+            }
+        };
+        let req = guivault_protocol::PutItemRequest {
+            item_type: item.item_type.clone(),
+            ciphertext,
+            base_revision: Some(item.revision),
+            manifest: manifest
+                .as_ref()
+                .map(|(_, ciphertext, base)| guivault_protocol::ManifestWrite {
+                    ciphertext: ciphertext.clone(),
+                    base_revision: *base,
+                }),
+        };
+        let name = entry.name.clone();
+        let (api, access) = access(home, account)?;
+        match api.put_item(&access, vault_id, item_id, &req) {
+            Ok(_) => {
+                if let Some((counter, _, _)) = manifest {
+                    let mut seen = home.manifest_counters(&account.server)?;
+                    if seen.get(&vault_id).is_none_or(|s| *s < counter) {
+                        seen.insert(vault_id, counter);
+                        home.save_manifest_counters(&account.server, &seen)?;
+                    }
+                }
+                return Ok(Some(payload));
+            }
+            Err(e) if api::refused_code(&e).is_some_and(|c| RETRY_ON.contains(&c)) => {
+                if attempt >= 3 {
+                    bail!("« {name} » change sans cesse sur le serveur : réessayez ({e})");
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 // ─── AWS et Git ─────────────────────────────────────────────────────────────

@@ -44,10 +44,11 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
   run` : changer un type ici, c'est le changer là-bas, et régénérer.
 - `crates/guivault-cli` — `gv`, le coffre en ligne de commande
   (`docs/CLI.md`) : une bibliothèque (`login`, `unlock`, `sync`, `resolve`,
-  `aws_credential_process`, `git_credential`, `download_attachment` ;
+  `aws_credential_process`, `git_credential`, `download_attachment`, `set`
+  — la seule écriture : un champ, avec le manifeste, d'après le serveur ;
   `recover.rs` = `gv recover`, lit coffre local, sauvegarde du serveur et
   export **sans serveur**, d'après `docs/FORMATS.md` ; `store.rs` ce qui est gardé
-  sur le disque, `vault.rs` les champs lus génériquement dans le JSON des
+  sur le disque, `vault.rs` les champs lus (et écrits) génériquement dans le JSON des
   items) et `main.rs` (arguments à la main, invites sur le terminal). Son
   test `tests/cli.rs` lance un vrai serveur, comme `tests/api.rs`.
 - `crates/guivault-local` — le coffre local de l'app (`docs/APP.md`) : un

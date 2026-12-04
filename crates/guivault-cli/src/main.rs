@@ -20,6 +20,9 @@ const HELP: &str = "gv — le coffre GuiVault en ligne de commande
   gv list [--vault V] [--type T] [--json]    les éléments
   gv get <réf|élément> [champ] [--vault V] [-n]
                                              un secret sur la sortie (-n : sans retour à la ligne)
+  gv set <réf|élément> [champ] [--vault V]   écrire un champ d'un élément existant : la valeur sur
+                                             l'entrée standard (printf %s … | gv set …), sinon
+                                             demandée sans écho ; --value V existe, mais se voit
   gv run [--env-file F]… -- <commande…>      la commande, avec les variables gv:// remplacées
   gv attachment list <réf|élément> [--vault V]
                                              les pièces jointes d'un élément
@@ -44,6 +47,7 @@ Manifestes : chaque lecture vérifie que le serveur sert chaque vault tel que se
 membres l'ont laissé (ni version rejouée, ni élément retenu ou revenu). Un écart
 est dit sur la sortie d'erreur, sans bloquer la lecture ; il se règle depuis
 l'interface web. Après une restauration connue du serveur, `gv sync --accept`.
+`gv set` n'écrit pas dans un vault en écart.
 
 Environnement : GUIVAULT_SESSION (clé de session), GV_HOME (dossier de gv).";
 
@@ -140,6 +144,37 @@ fn device_name() -> String {
         Some(h) => format!("gv (CLI) — {h}"),
         None => "gv (CLI)".into(),
     }
+}
+
+/// La valeur de `gv set` : l'entrée standard si elle ne vient pas du
+/// terminal (un retour à la ligne final retiré), sinon demandée deux fois
+/// sans écho. `--value` existe pour les cas sans entrée standard, mais la
+/// valeur passe alors par la liste des processus et l'historique du shell.
+fn read_value(a: &Args, tty: bool) -> Result<String> {
+    if let Some(v) = a.opt("--value") {
+        eprintln!(
+            "gv : attention, --value laisse la valeur dans l'historique du shell et la liste des processus ; \
+             préférez l'entrée standard."
+        );
+        return Ok(v.to_string());
+    }
+    if !std::io::stdin().is_terminal() {
+        let mut v = String::new();
+        std::io::stdin().read_to_string(&mut v)?;
+        let v = v
+            .strip_suffix('\n')
+            .map_or(v.as_str(), |s| s.strip_suffix('\r').unwrap_or(s));
+        return Ok(v.to_string());
+    }
+    if !tty {
+        bail!("gv set : la valeur sur l'entrée standard (echo … | gv set …)");
+    }
+    let first = Terminal.password("Nouvelle valeur : ")?;
+    let again = Terminal.password("Encore une fois : ")?;
+    if first != again {
+        bail!("les deux saisies diffèrent : rien n'est écrit");
+    }
+    Ok(first)
 }
 
 /// Les vaults ouverts, cache à jour si possible. Sans session, le mot de
@@ -329,6 +364,52 @@ fn run() -> Result<ExitCode> {
                 print!("{value}");
             } else {
                 println!("{value}");
+            }
+        }
+        "set" => {
+            let a = parse(args, &["--vault", "--value"], &[])?;
+            let r = match a.rest.as_slice() {
+                [one] if one.starts_with("gv://") => guivault_cli::parse_ref(one)?,
+                [item] => SecretRef {
+                    vault: a.opt("--vault").map(str::to_string),
+                    item: item.clone(),
+                    field: None,
+                },
+                [item, field] => SecretRef {
+                    vault: a.opt("--vault").map(str::to_string),
+                    item: item.clone(),
+                    field: Some(field.clone()),
+                },
+                _ => bail!("gv set <gv://vault/élément/champ | élément [champ]> (la valeur sur l'entrée standard)"),
+            };
+            let tty = std::io::stderr().is_terminal();
+            let value = read_value(&a, tty)?;
+            let (mut account, unlocked) = guivault_cli::unlocked(
+                &home,
+                session_env().as_deref(),
+                if tty { Some(&Terminal) } else { None },
+            )?;
+            let out = guivault_cli::set(
+                &home,
+                &mut account,
+                &unlocked,
+                &r,
+                &value,
+                if tty { Some(&Terminal) } else { None },
+            )?;
+            for w in &out.warnings {
+                eprintln!("gv : {w}");
+            }
+            if out.changed {
+                eprintln!("« {} » ({}) : {} modifié.", out.item, out.vault, out.field);
+            } else {
+                eprintln!(
+                    "« {} » ({}) : {} a déjà cette valeur, rien n'est écrit.",
+                    out.item, out.vault, out.field
+                );
+            }
+            if out.copies > 0 {
+                eprintln!("{} copie(s) du compte mise(s) à jour.", out.copies);
             }
         }
         "run" => {

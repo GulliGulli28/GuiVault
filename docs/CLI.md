@@ -3,13 +3,15 @@
 `crates/guivault-cli`, binaire `gv` (`guivault` est le serveur). Un client
 comme Guiterm, l'interface web et l'extension : même cryptographie
 (`guivault-crypto`), le serveur ne voit que la clé d'auth et des blobs. Il
-lit ; pour écrire, l'interface web ou Guiterm.
+lit, et modifie un champ d'un élément existant (`gv set`) ; pour le reste
+(créer, supprimer, déplacer), l'interface web ou Guiterm.
 
 ```bash
 cargo install --path crates/guivault-cli      # ou : cargo build --release -p guivault-cli
 gv login --server https://vault.example.com --email vous@example.com
 eval "$(gv unlock)"                            # une fois par coquille
 gv get gv://Personnel/GitHub/password
+printf %s "$NOUVEAU" | gv set gv://Personnel/GitHub/password
 ```
 
 ## Commandes
@@ -23,6 +25,7 @@ gv get gv://Personnel/GitHub/password
 | `gv status`, `gv sync [--accept]` | compte, session, fraîcheur du cache ; relire le serveur maintenant (`--accept` : voir « Manifestes ») |
 | `gv list [--vault V] [--type T] [--json]` | les éléments (vault, type, nom, id) |
 | `gv get <réf \| élément> [champ] [--vault V] [-n]` | un secret sur la sortie (`-n` : sans retour à la ligne) |
+| `gv set <réf \| élément> [champ] [--vault V]` | écrit un champ d'un élément existant — voir « Écrire » ; la valeur sur l'entrée standard, sinon demandée deux fois sans écho (`--value V` existe, avec un avertissement) |
 | `gv run [--env-file F]… -- cmd…` | lance `cmd` avec les variables dont la valeur est une référence `gv://` remplacées par le secret |
 | `gv attachment list <réf \| élément> [--vault V]` | les pièces jointes d'un élément (nom, taille, id) |
 | `gv attachment get <réf \| élément> [pièce jointe] [--vault V] [-o fichier \| -]` | la télécharge et la déchiffre : par défaut un fichier à son nom dans le dossier courant (`0600`, jamais par-dessus un existant), `-o -` sur la sortie ; `gv://vault/élément/pièce jointe` marche aussi |
@@ -46,6 +49,43 @@ contenu (note), numéro (carte), clé privée (clé SSH), commande (snippet).
 Sinon : `password`, `username`, `totp` (le code du moment), `uri`, `notes`,
 n'importe quel champ de l'élément en kebab-case (`access-key-id`,
 `key-id`, `port`…) ou un champ personnalisé par son nom.
+
+## Écrire
+
+`gv set` modifie un champ d'un élément qui existe, avec les mêmes noms que
+`gv get` (champ par défaut : le secret) :
+
+```bash
+printf %s "$NOUVEAU" | gv set gv://Personnel/GitHub/password   # pas de retour à la ligne en trop
+gv set gv://Équipe%20infra/Base%20prod/password                  # demandé deux fois, sans écho
+openssl rand -base64 32 | gv set gv://Stripe                     # un retour à la ligne final est retiré
+```
+
+L'écriture part de ce que sert le serveur à l'instant, pas du cache, et se
+fait comme dans l'interface web :
+
+- le manifeste du vault suit l'écriture ; un vault en écart
+  ([Manifestes](#manifestes)) n'est pas écrit tant qu'on n'en a pas pris
+  acte depuis l'interface web ;
+- un élément à lecture restreinte reste scellé sous sa clé propre
+  ([`DROITS.md`](DROITS.md)) ; le serveur refuse ce que les droits de
+  l'élément interdisent (`item_forbidden`), un vault où l'on est lecteur est
+  refusé avant ;
+- modifié entre-temps par quelqu'un d'autre, l'élément est relu et le
+  changement rejoué sur sa version (il ne touche qu'un champ) ;
+- le JSON de l'élément garde tout ce que `gv` ne connaît pas ; un mot de
+  passe remplacé passe dans l'historique de l'élément (les 10 derniers) ;
+- un élément protégé (`reprompt`) redemande le mot de passe maître sur le
+  terminal ; sans terminal, il est refusé ;
+- l'identifiant ou l'hôte qui reprend un compte enregistré n'en garde que
+  la copie : on modifie le compte, et `gv set` réécrit ses copies.
+
+Refusé : une valeur vide (`gv set` ne vide pas un champ), un champ qui
+n'existe pas (il n'en crée pas), la structure de l'élément (id, dossier,
+compte relié, protection, étiquettes, URI au-delà de la première, champs
+personnalisés comme liste) et un champ qui n'est pas une valeur simple. Un
+nombre ou un booléen (le port d'un hôte) doit en être un. `totp` reçoit le
+secret (base32 ou URI `otpauth://`), vérifié avant d'écrire.
 
 ## Intégrations
 
@@ -75,7 +115,7 @@ font rien (le coffre s'écrit ailleurs).
 Les éléments protégés par « Redemander le mot de passe maître »
 (`reprompt`) se lisent avec `gv` comme les autres : la session (`gv unlock`)
 a déjà demandé le mot de passe maître — c'est aussi le choix de la CLI de
-Bitwarden.
+Bitwarden. Les modifier (`gv set`) le redemande, sur le terminal.
 
 Le modèle de la CLI de Bitwarden. Dans le dossier de `gv` (`GV_HOME`, sinon
 `~/.config/guivault-cli`, `%APPDATA%\guivault-cli`), `0700`/`0600` :
@@ -123,10 +163,11 @@ tronqué, réordonné ou altéré ne se déchiffre pas. Voir
 Chaque lecture vérifie que le serveur sert chaque vault tel que ses membres
 l'ont laissé, contre son manifeste ([`MANIFESTE.md`](MANIFESTE.md)) : ni
 ancienne version d'un élément rejouée, ni élément retenu ou revenu après
-suppression, ni manifeste plus ancien que le dernier vu d'ici. `gv` ne fait
-que lire : un écart est dit sur la sortie d'erreur, élément par élément, et
-**la lecture continue** — un script qui dépend de `gv get` ne casse pas, mais
-son journal le montre. L'écart se règle depuis l'interface web (« Prendre
+suppression, ni manifeste plus ancien que le dernier vu d'ici. Un écart est
+dit sur la sortie d'erreur, élément par élément, et **la lecture continue** —
+un script qui dépend de `gv get` ne casse pas, mais son journal le montre.
+`gv set`, lui, n'écrit pas dans ce vault ; quand il écrit, il réécrit le
+manifeste avec l'élément, dans la même requête. L'écart se règle depuis l'interface web (« Prendre
 acte »), où un membre qui écrit réécrit le manifeste. Après une
 restauration connue du serveur, `gv sync --accept` fait des manifestes
 servis la référence de ce poste (les écarts d'éléments, eux, restent

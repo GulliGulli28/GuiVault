@@ -939,6 +939,7 @@ dependencies = [
  "chrono",
  "flate2",
  "guivault-crypto",
+ "guivault-items",
  "guivault-local",
  "guivault-protocol",
  "guivault-server",

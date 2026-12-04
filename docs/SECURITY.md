@@ -229,7 +229,10 @@ session sans mot de passe à chaque commande. `gv lock` rend la clé de
 session inutile, `gv logout` révoque la session au serveur et efface tout.
 Les jetons de rafraîchissement tournent à chaque usage ; un verrou empêche
 deux `gv` de faire tourner le même (le serveur y verrait un vol et
-révoquerait la session).
+révoquerait la session). `gv set` écrit comme l'interface web : manifeste
+porté, élément restreint scellé sous sa clé propre, élément protégé qui
+redemande le mot de passe maître (refusé sans terminal) ; la valeur arrive
+par l'entrée standard, jamais en argument sauf `--value`, qui avertit.
 
 ## Application (`docs/APP.md`)
 

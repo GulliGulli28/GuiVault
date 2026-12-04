@@ -109,13 +109,16 @@ d'items (`ItemsCache.problems`) : le popup montre le même bandeau, compact,
 et `vaultops.ts` refuse d'écrire — le service worker, qui enregistre les
 identifiants proposés par les pages, ne lit jamais le manifeste lui-même.
 
-**`gv`** (lecture seule) : le manifeste est gardé avec les items de chaque
+**`gv`** : le manifeste est gardé avec les items de chaque
 vault dans `cache.json` (même instantané) ; chaque ouverture le vérifie
 (`vault::open_with`), dit les écarts sur la sortie d'erreur sans bloquer, et
 retient les compteurs dans `manifests.json` (par serveur, gardé après
 `gv logout`). `gv sync --accept` : prise d'acte des compteurs servis. Test
 `gv_checks_vault_manifests` (`tests/cli.rs`) : manifeste qui recule, prise
-d'acte, version rejouée et item retenu, avec le binaire.
+d'acte, version rejouée et item retenu, avec le binaire. `gv set` écrit
+avec le manifeste servi plus l'élément, relit et rejoue sur
+`manifest_conflict` / `manifest_required`, et refuse un vault en écart
+(`gv_writes_a_field`).
 
 **Tests** : `manifest.rs` et `manifest.test.ts` (mêmes cas), les deux
 vecteurs d'interopérabilité (section `manifest` : un manifeste scellé d'un
@@ -151,6 +154,6 @@ Le serveur ne crée jamais de manifeste : c'est le client web (et
 l'extension, l'application) qui en donne un au premier vault qu'il lit et où
 il peut écrire. Dès qu'un vault en a un, le serveur refuse les écritures qui
 ne le portent pas (`409 manifest_required`) : **un Guiterm antérieur à 4.2.0
-lit toujours ce vault mais n'y écrit plus** — le mettre à jour. `gv` ne fait
-que lire. Un coffre local de l'application en reçoit un de la même façon
+lit toujours ce vault mais n'y écrit plus** — le mettre à jour. `gv set`
+porte le manifeste. Un coffre local de l'application en reçoit un de la même façon
 (`guivault-local` applique les mêmes règles).

@@ -77,7 +77,7 @@ un serveur compromis, ou la base volée, la contournerait (règle n°1).
 | Accès d'urgence | Le propriétaire (qui lit tout) enveloppe la clé de chaque élément restreint pour ses contacts d'urgence (`wrap_emergency_item_key`, table `emergency_item_keys`), remise avec le vault une fois l'accès accordé. Son client le fait à chaque synchronisation (`repairEmergencyItemKeys`) ; une clé renouvelée efface l'enveloppe, refaite à sa prochaine connexion — d'ici là, l'élément reste fermé au contact. |
 | Déplacer, copier vers un autre vault | L'élément y arrive sous la clé de ce vault, sans restriction : ses lecteurs et ses règles ne suivent pas. |
 | Coffre local, transfert | Pas de membres, donc pas de règles : copier un vault vers un coffre local garde les éléments en clair pour soi, sans leurs règles (dit dans le dialogue). |
-| `gv`, `gv recover` | Ouvrir un élément restreint avec son enveloppe ; `FORMATS.md` décrit l'enveloppe et la table. |
+| `gv`, `gv recover` | Ouvrir un élément restreint avec son enveloppe ; `gv set` le re-scelle sous sa clé propre, et laisse le serveur juger des règles d'écriture ; `FORMATS.md` décrit l'enveloppe et la table. |
 | Guiterm | N'ouvre pas un élément restreint (avertissement, ne le touche pas — sa synchronisation le saute déjà). Un hôte qu'on ne peut plus modifier : son écriture refusée doit rester une erreur dite, pas une boucle. À vérifier dans `sync.rs`. |
 
 ## Étapes

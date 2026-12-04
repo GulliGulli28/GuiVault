@@ -1,13 +1,13 @@
 //! Le client HTTP de `gv`, bloquant (une commande, quelques requêtes) :
-//! connexion, rafraîchissement des jetons, `/sync`, les items et les
-//! morceaux des pièces jointes. Les jetons
+//! connexion, rafraîchissement des jetons, `/sync`, les items (lus, et
+//! écrits par `gv set`) et les morceaux des pièces jointes. Les jetons
 //! tournent à chaque rafraîchissement ; ils sont réécrits dans
 //! `account.json` aussitôt, sous le verrou de synchronisation.
 use crate::store::{Account, Tokens};
 use anyhow::{Result, anyhow, bail};
 use guivault_protocol::{
-    ApiError, ItemsPage, LoginRequest, LoginResponse, PreloginRequest, PreloginResponse, RefreshRequest, SyncResponse,
-    TokenPair, TotpChallenge, TotpVerifyRequest,
+    ApiError, Item, ItemsPage, LoginRequest, LoginResponse, PreloginRequest, PreloginResponse, PutItemRequest,
+    RefreshRequest, SyncResponse, TokenPair, TotpChallenge, TotpVerifyRequest,
 };
 use reqwest::StatusCode;
 use reqwest::blocking::{Client, RequestBuilder, Response};
@@ -113,6 +113,17 @@ impl Api {
         )
     }
 
+    /// Écrit un item (`PUT /vaults/{id}/items/{item}`). Un refus du serveur
+    /// est un [`Refused`], pour que l'appelant reconnaisse un conflit.
+    pub fn put_item(&self, access: &str, vault: Uuid, item: Uuid, req: &PutItemRequest) -> Result<Item> {
+        Self::send(
+            self.http
+                .put(self.url(&format!("/vaults/{vault}/items/{item}")))
+                .bearer_auth(access)
+                .json(req),
+        )
+    }
+
     /// Un morceau d'une pièce jointe, brut (chiffré).
     pub fn attachment_chunk(&self, access: &str, vault: Uuid, id: Uuid, index: u32) -> Result<Vec<u8>> {
         let res = self
@@ -143,11 +154,35 @@ fn decode<T: DeserializeOwned>(res: Response) -> Result<T> {
     Err(error(res))
 }
 
+/// Un refus du serveur : son code stable (`docs/API.md`) et son message.
+/// S'affiche `message (code)` ; `downcast_ref::<Refused>()` pour le code.
+#[derive(Debug)]
+pub struct Refused {
+    pub code: String,
+    pub message: String,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({})", self.message, self.code)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Le code du refus du serveur derrière cette erreur, s'il y en a un.
+pub fn refused_code(e: &anyhow::Error) -> Option<&str> {
+    e.downcast_ref::<Refused>().map(|r| r.code.as_str())
+}
+
 /// Le refus du serveur, en clair (`message (code)`).
 fn error(res: Response) -> anyhow::Error {
     let status = res.status();
     match res.json::<ApiError>() {
-        Ok(e) => anyhow!("{} ({})", e.message, e.code),
+        Ok(e) => anyhow::Error::new(Refused {
+            code: e.code,
+            message: e.message,
+        }),
         Err(_) => anyhow!("le serveur a répondu {status}"),
     }
 }

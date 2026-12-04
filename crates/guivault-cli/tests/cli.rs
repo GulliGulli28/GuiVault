@@ -144,6 +144,76 @@ impl Prompt for Fixed {
     }
 }
 
+/// Un élément créé comme l'interface web le crée (sans manifeste : à
+/// appeler avant [`write_manifest`]). Rend son id.
+fn put_item(
+    server: &Server,
+    token: &str,
+    key: &gc::SymmetricKey,
+    vid: Uuid,
+    kind: &str,
+    entity_key: &str,
+    entity: Value,
+) -> Uuid {
+    let id = Uuid::new_v4();
+    let mut e = entity;
+    e["id"] = json!(id);
+    let payload = json!({ "kind": kind, entity_key: e });
+    let ct = gc::seal_item(
+        key,
+        &vid.to_string(),
+        &id.to_string(),
+        kind,
+        payload.to_string().as_bytes(),
+    )
+    .unwrap();
+    let res = reqwest::blocking::Client::new()
+        .put(server.api(&format!("/vaults/{vid}/items/{id}")))
+        .bearer_auth(token)
+        .json(&PutItemRequest {
+            item_type: kind.into(),
+            ciphertext: ct,
+            base_revision: None,
+            manifest: None,
+        })
+        .send()
+        .unwrap();
+    assert_eq!(res.status(), 201);
+    id
+}
+
+/// Le manifeste, comme l'interface web l'écrit : d'après les items servis,
+/// créé (base 0) ou réécrit. Rend le blob scellé.
+fn write_manifest(server: &Server, token: &str, key: &gc::SymmetricKey, vid: Uuid, base: i64) -> Vec<u8> {
+    let http = reqwest::blocking::Client::new();
+    let page: ItemsPage = http
+        .get(server.api(&format!("/vaults/{vid}/items")))
+        .bearer_auth(token)
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    let live: Vec<(String, Vec<u8>)> = page
+        .items
+        .into_iter()
+        .filter(|i| !i.deleted)
+        .map(|i| (i.id.to_string(), i.ciphertext))
+        .collect();
+    let m = gc::Manifest::of(base + 1, live.iter().map(|(i, c)| (i.as_str(), c.as_slice())));
+    let res = http
+        .put(server.api(&format!("/vaults/{vid}/manifest")))
+        .bearer_auth(token)
+        .json(&PutManifestRequest {
+            ciphertext: gc::seal_manifest(key, &vid.to_string(), &m).unwrap(),
+            base_revision: base,
+            vault_revision: page.revision,
+        })
+        .send()
+        .unwrap();
+    assert!(res.status().is_success(), "{}", res.text().unwrap());
+    gc::seal_manifest(key, &vid.to_string(), &m).unwrap()
+}
+
 /// Un compte et ses éléments, écrits comme l'interface web les écrit. Rend
 /// la clé et l'id du vault personnel, et un jeton d'accès.
 fn seed(server: &Server, email: &str, password: &str) -> (gc::SymmetricKey, Uuid, String) {
@@ -179,37 +249,15 @@ fn seed(server: &Server, email: &str, password: &str) -> (gc::SymmetricKey, Uuid
     assert_eq!(res.status(), 201);
     let login: LoginResponse = res.json().unwrap();
     let put = |kind: &str, entity_key: &str, entity: Value| {
-        let id = Uuid::new_v4();
-        let mut e = entity;
-        e["id"] = json!(id);
-        let payload = json!({ "kind": kind, entity_key: e });
-        let ct = gc::seal_item(
-            &key,
-            &vid.to_string(),
-            &id.to_string(),
-            kind,
-            payload.to_string().as_bytes(),
-        )
-        .unwrap();
-        let res = http
-            .put(server.api(&format!("/vaults/{vid}/items/{id}")))
-            .bearer_auth(&login.tokens.access_token)
-            .json(&PutItemRequest {
-                item_type: kind.into(),
-                ciphertext: ct,
-                base_revision: None,
-                manifest: None,
-            })
-            .send()
-            .unwrap();
-        assert_eq!(res.status(), 201);
+        put_item(server, &login.tokens.access_token, &key, vid, kind, entity_key, entity);
     };
     put(
         "login",
         "login",
         json!({ "name": "GitHub", "username": "alice", "password": "gh-pass",
         "uris": [{ "uri": "https://github.com" }], "totp": "JBSWY3DPEHPK3PXP",
-        "fields": [{ "name": "Recovery", "value": "rc-1", "type": "hidden" }] }),
+        "fields": [{ "name": "Recovery", "value": "rc-1", "type": "hidden" }],
+        "futureField": { "from": "a newer client" } }),
     );
     put(
         "login",
@@ -388,37 +436,9 @@ fn gv_checks_vault_manifests() {
     let home = Home(dir.clone());
     let (email, pw) = ("bob@t.io", "cli master password");
     let (key, vid, token) = seed(&server, email, pw);
-    let http = reqwest::blocking::Client::new();
 
     // Le manifeste, comme l'interface web l'écrit : créé (base 0), réécrit.
-    let write_manifest = |base: i64| {
-        let page: ItemsPage = http
-            .get(server.api(&format!("/vaults/{vid}/items")))
-            .bearer_auth(&token)
-            .send()
-            .unwrap()
-            .json()
-            .unwrap();
-        let live: Vec<(String, Vec<u8>)> = page
-            .items
-            .into_iter()
-            .filter(|i| !i.deleted)
-            .map(|i| (i.id.to_string(), i.ciphertext))
-            .collect();
-        let m = gc::Manifest::of(base + 1, live.iter().map(|(i, c)| (i.as_str(), c.as_slice())));
-        let res = http
-            .put(server.api(&format!("/vaults/{vid}/manifest")))
-            .bearer_auth(&token)
-            .json(&PutManifestRequest {
-                ciphertext: gc::seal_manifest(&key, &vid.to_string(), &m).unwrap(),
-                base_revision: base,
-                vault_revision: page.revision,
-            })
-            .send()
-            .unwrap();
-        assert!(res.status().is_success(), "{}", res.text().unwrap());
-        gc::seal_manifest(&key, &vid.to_string(), &m).unwrap()
-    };
+    let write_manifest = |base: i64| write_manifest(&server, &token, &key, vid, base);
     let first = write_manifest(0);
 
     let session = guivault_cli::login(&home, &server.root, email, "test", &Fixed(pw)).unwrap();
@@ -982,6 +1002,263 @@ fn gv_recovers_without_a_server() {
     zip_of(&trapped, Some("../../evil.txt"));
     let err = recover::from_archive(&trapped, "coffre pw").err().unwrap().to_string();
     assert!(err.contains("sort de son dossier"), "{err}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn gv_writes_a_field() {
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("gv-test-{}", Uuid::new_v4().simple()));
+    let home = Home(dir.clone());
+    let (email, pw) = ("carol@t.io", "cli master password");
+    let (key, vid, token) = seed(&server, email, pw);
+    // Un compte et l'identifiant qui le reprend ; un élément protégé.
+    let put =
+        |kind: &str, entity_key: &str, entity: Value| put_item(&server, &token, &key, vid, kind, entity_key, entity);
+    let ldap = put(
+        "account",
+        "account",
+        json!({ "name": "LDAP", "username": "jdupont", "password": "ldap-1" }),
+    );
+    put(
+        "login",
+        "login",
+        json!({ "name": "Intranet", "accountId": ldap, "username": "jdupont", "password": "ldap-1" }),
+    );
+    put(
+        "note",
+        "note",
+        json!({ "name": "Coffre-fort", "content": "combinaison 1", "reprompt": true }),
+    );
+
+    let session = guivault_cli::login(&home, &server.root, email, "test", &Fixed(pw)).unwrap();
+    let (mut account, unlocked) = guivault_cli::unlocked(&home, Some(&session), None).unwrap();
+    let cache = guivault_cli::sync(&home, &mut account).unwrap();
+    let opened = vault::open(&unlocked, &cache);
+    let id_of = |name: &str| opened.entries.iter().find(|e| e.name == name).unwrap().id;
+    let (github, stripe) = (id_of("GitHub"), id_of("Stripe"));
+    let github_before = cache.items[&vid]
+        .items
+        .iter()
+        .find(|i| i.id == github)
+        .unwrap()
+        .ciphertext
+        .clone();
+
+    // Stripe à lecture restreinte (`docs/DROITS.md`) : scellé sous sa clé
+    // propre, enveloppée pour son seul lecteur listé — posé dans la base,
+    // plus court qu'un vault partagé.
+    let stripe_key = gc::SymmetricKey::random();
+    let stripe_payload = opened
+        .entries
+        .iter()
+        .find(|e| e.id == stripe)
+        .unwrap()
+        .payload
+        .to_string();
+    let sealed = gc::seal_item(
+        &stripe_key,
+        &vid.to_string(),
+        &stripe.to_string(),
+        "api-key",
+        stripe_payload.as_bytes(),
+    )
+    .unwrap();
+    server.sql(
+        &format!("UPDATE items SET ciphertext = $1 WHERE id = '{stripe}'"),
+        Some(sealed),
+    );
+    server.sql(
+        &format!(
+            "INSERT INTO item_readers (vault_id, item_id, user_id) VALUES ('{vid}', '{stripe}', '{}')",
+            account.user_id
+        ),
+        None,
+    );
+    let wrapped = gc::wrap_item_key(
+        &unlocked.keypair,
+        &unlocked.keypair.public,
+        &vid.to_string(),
+        &stripe.to_string(),
+        &stripe_key,
+    )
+    .unwrap();
+    server.sql(
+        &format!(
+            "INSERT INTO item_keys (vault_id, item_id, user_id, wrapped_key) VALUES ('{vid}', '{stripe}', '{}', $1)",
+            account.user_id
+        ),
+        Some(wrapped),
+    );
+    server.sql(
+        &format!("UPDATE vaults SET revision = revision + 1 WHERE id = '{vid}'"),
+        None,
+    );
+    // Puis le manifeste, comme l'interface web le donne à tout vault.
+    write_manifest(&server, &token, &key, vid, 0);
+
+    let set = |account: &mut guivault_cli::store::Account, r: &str, value: &str, prompt: Option<&dyn Prompt>| {
+        guivault_cli::set(
+            &home,
+            account,
+            &unlocked,
+            &guivault_cli::parse_ref(r).unwrap(),
+            value,
+            prompt,
+        )
+    };
+    // Relu comme un autre client : le serveur, le manifeste vérifié.
+    let read = |account: &mut guivault_cli::store::Account, r: &str| {
+        let cache = guivault_cli::sync(&home, account).unwrap();
+        let opened = guivault_cli::open(&home, account, &unlocked, &cache).unwrap();
+        assert!(opened.warnings.is_empty(), "{:?}", opened.warnings);
+        guivault_cli::resolve(&opened, &guivault_cli::parse_ref(r).unwrap()).unwrap()
+    };
+    let served = |id: Uuid| -> Item {
+        reqwest::blocking::Client::new()
+            .get(server.api(&format!("/vaults/{vid}/items/{id}")))
+            .bearer_auth(&token)
+            .send()
+            .unwrap()
+            .json()
+            .unwrap()
+    };
+    let seen = || home.manifest_counters(&server.root).unwrap().get(&vid).copied();
+    assert_eq!(read(&mut account, "gv://Personnel/Stripe"), "sk_1");
+    assert_eq!(seen(), Some(1));
+
+    // Un mot de passe : écrit, l'ancien dans l'historique, les champs
+    // inconnus gardés — relu avec les types des clients (`guivault-items`).
+    let out = set(&mut account, "gv://Personnel/GitHub/password", "gh-new", None).unwrap();
+    assert!(out.changed);
+    assert_eq!((out.item.as_str(), out.vault.as_str()), ("GitHub", "Personnel"));
+    assert_eq!(read(&mut account, "gv://Personnel/GitHub/password"), "gh-new");
+    assert_eq!(seen(), Some(2), "le manifeste a suivi l'écriture");
+    let item = served(github);
+    let plain = gc::open_item(&key, &vid.to_string(), &github.to_string(), "login", &item.ciphertext).unwrap();
+    let guivault_items::SecretItem::Login { login } = guivault_items::SecretItem::from_json(&plain).unwrap() else {
+        panic!("pas un identifiant");
+    };
+    assert_eq!(login.password, "gh-new");
+    assert_eq!(login.username, "alice");
+    assert_eq!(login.password_history.len(), 1);
+    assert_eq!(login.password_history[0].password, "gh-pass");
+    assert_eq!(
+        login.base.extra.get("futureField"),
+        Some(&json!({ "from": "a newer client" }))
+    );
+    assert_eq!(login.base.fields.as_ref().unwrap()[0].value, "rc-1");
+    // La même valeur : rien n'est écrit.
+    assert!(
+        !set(&mut account, "gv://Personnel/GitHub/password", "gh-new", None)
+            .unwrap()
+            .changed
+    );
+    assert_eq!(served(github).revision, item.revision);
+
+    // Un élément restreint reste scellé sous sa clé propre.
+    set(&mut account, "gv://Personnel/Stripe", "sk_2", None).unwrap();
+    assert_eq!(read(&mut account, "gv://Personnel/Stripe"), "sk_2");
+    let ct = served(stripe).ciphertext;
+    assert!(gc::open_item(&key, &vid.to_string(), &stripe.to_string(), "api-key", &ct).is_err());
+    assert!(gc::open_item(&stripe_key, &vid.to_string(), &stripe.to_string(), "api-key", &ct).is_ok());
+
+    // La copie d'un compte ne s'écrit pas ; le compte, si, et ses copies suivent.
+    let err = set(&mut account, "gv://Personnel/Intranet/password", "x", None).unwrap_err();
+    assert!(err.to_string().contains("reprend un compte"), "{err}");
+    let out = set(&mut account, "gv://Personnel/LDAP/password", "ldap-2", None).unwrap();
+    assert_eq!(out.copies, 1, "{:?}", out.warnings);
+    assert_eq!(read(&mut account, "gv://Personnel/Intranet/password"), "ldap-2");
+
+    // Un élément protégé redemande le mot de passe maître.
+    let err = set(&mut account, "gv://Personnel/Coffre-fort", "combinaison 2", None).unwrap_err();
+    assert!(err.to_string().contains("protégé"), "{err}");
+    let err = set(
+        &mut account,
+        "gv://Personnel/Coffre-fort",
+        "combinaison 2",
+        Some(&Fixed("wrong")),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("incorrect"), "{err}");
+    set(
+        &mut account,
+        "gv://Personnel/Coffre-fort",
+        "combinaison 2",
+        Some(&Fixed(pw)),
+    )
+    .unwrap();
+    assert_eq!(read(&mut account, "gv://Personnel/Coffre-fort"), "combinaison 2");
+
+    // Ce qui ne s'écrit pas.
+    for (r, v) in [
+        ("gv://Personnel/GitHub/nope", "x"),
+        ("gv://Personnel/GitHub/id", "x"),
+        ("gv://Personnel/GitHub/password", ""),
+        ("gv://Personnel/GitHub/totp", "pas un secret !"),
+    ] {
+        assert!(set(&mut account, r, v, None).is_err(), "{r} = {v:?}");
+    }
+    // Un lecteur n'écrit pas.
+    server.sql(
+        &format!("UPDATE vault_members SET role = 'reader' WHERE vault_id = '{vid}'"),
+        None,
+    );
+    let err = set(&mut account, "gv://Personnel/GitHub/password", "x", None).unwrap_err();
+    assert!(err.to_string().contains("lecture seule"), "{err}");
+    server.sql(
+        &format!("UPDATE vault_members SET role = 'owner' WHERE vault_id = '{vid}'"),
+        None,
+    );
+
+    // Le binaire : la valeur sur l'entrée standard, jamais en argument par
+    // défaut ; un élément protégé sans terminal est refusé.
+    let gv = |args: &[&str], stdin: &str| {
+        use std::io::Write as _;
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+            .args(args)
+            .env("GV_HOME", &dir)
+            .env("GUIVAULT_SESSION", &session)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).to_string(),
+            String::from_utf8_lossy(&out.stderr).to_string(),
+        )
+    };
+    let (ok, _, err) = gv(&["set", "gv://Personnel/Stripe/key-id"], "pk_2\n");
+    assert!(ok && err.contains("modifié"), "{err}");
+    assert_eq!(gv(&["get", "gv://Personnel/Stripe/key-id", "-n"], "").1, "pk_2");
+    let (ok, _, err) = gv(&["set", "Stripe", "key-id", "--value", "pk_3"], "");
+    assert!(ok && err.contains("historique du shell"), "{err}");
+    assert_eq!(gv(&["get", "Stripe", "key-id", "-n"], "").1, "pk_3");
+    let (ok, _, err) = gv(&["set", "gv://Personnel/Coffre-fort"], "combinaison 3");
+    assert!(!ok && err.contains("terminal"), "{err}");
+    let (ok, _, err) = gv(&["set", "gv://Personnel/Stripe/key-id"], "");
+    assert!(!ok && err.contains("vide"), "{err}");
+
+    // Un vault en écart (une ancienne version rejouée) : rien n'y est écrit.
+    server.sql(
+        &format!("UPDATE items SET ciphertext = $1 WHERE id = '{github}'"),
+        Some(github_before),
+    );
+    server.sql(
+        &format!("UPDATE vaults SET revision = revision + 1 WHERE id = '{vid}'"),
+        None,
+    );
+    let rev = served(github).revision;
+    let err = set(&mut account, "gv://Personnel/GitHub/password", "gh-3", None).unwrap_err();
+    assert!(err.to_string().contains("manifeste"), "{err}");
+    assert_eq!(served(github).revision, rev);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
