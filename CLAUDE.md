@@ -281,6 +281,10 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
     `lib/importers.ts` / `lib/exporters.ts` (formats dans `docs/ITEMS.md`).
   - `extension/` — l'extension de navigateur (MV3), même `node_modules`,
     importe `../../src/lib/*` et quelques composants. `docs/EXTENSION.md`.
+    Verrouiller garde la session du serveur (`store.ts`, `locked`) ; on la
+    rouvre par `Unlock.tsx` / `unlock.ts` — mot de passe, passkey propre à
+    l'extension, PIN adossé au serveur (`docs/DEVERROUILLAGE.md`, clés dans
+    `src/lib/unlockKeys.ts`) ; rien de ce qui reste verrouillé n'est une clé.
     Coffre local : `nativeHost.ts` (canal vers l'hôte natif de l'app,
     `app-tauri/src/native_host.rs`) + `backend.ts` (serveur ou coffre local,
     à appeler partout où la session revient) ; inscription de l'hôte :

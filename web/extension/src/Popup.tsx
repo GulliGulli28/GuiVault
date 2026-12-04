@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { api, ApiError, errorMessage, setBaseUrl, setSessionLostHandler, setTokensChangedHandler } from "../../src/lib/api";
+import { api, ApiError, currentTokens, errorMessage, setBaseUrl, setSessionLostHandler, setTokens, setTokensChangedHandler } from "../../src/lib/api";
 import { filterEntities, indexItems, toEntities } from "../../src/lib/entities";
 import { buildVaultTree } from "../../src/lib/vaultTree";
 import { describeSecret, isSecret, uriHost } from "../../src/lib/items";
@@ -35,7 +35,9 @@ import { ReferenceNotice } from "../../src/components/ReferenceNotice";
 import { OfflineSetting } from "../../src/components/OfflineSetting";
 import { loadOfflineCopy, refreshOfflineCopy, type OfflineCopy } from "../../src/lib/offline";
 import { copyText, formatAgo, InfoTip, PasswordInput, SettingRow } from "../../src/components/ui";
-import { clearLockReason, lock, lockReason, loadItemsCache, loadPopupState, loadSession, loadSettings, parseOtpPatterns, POPUP_STATE_TTL_MS, saveItemsCache, savePopupState, saveSession, saveSettings, saveTokens, touchLock, type ItemsCache, type LockReason, type PopupView, type Settings } from "./store";
+import { clearLocked, clearLockReason, loadLocked, lock, lockReason, loadItemsCache, loadPopupState, loadSession, loadSettings, parseOtpPatterns, POPUP_STATE_TTL_MS, saveItemsCache, savePopupState, saveSession, saveSettings, saveTokens, touchLock, type ItemsCache, type LockedSession, type LockReason, type PopupView, type Settings } from "./store";
+import { PinSettings, UnlockSettings, UnlockView } from "./Unlock";
+import { rearmPin } from "./unlock";
 import { deleteItem, saveLogin, savePayload } from "./vaultops";
 import type { FillTabReply, PopupToBackground } from "./messages";
 import { t, translated } from "../../src/lib/i18n";
@@ -76,7 +78,7 @@ registerSettingsSection({
   },
 });
 
-type Screen = { kind: "loading" } | { kind: "login"; reason: LockReason | null } | { kind: "vault"; state: SessionState };
+type Screen = { kind: "loading" } | { kind: "login"; reason: LockReason | null } | { kind: "locked"; locked: LockedSession; reason: LockReason | null } | { kind: "vault"; state: SessionState };
 type Tab = "vaults" | "totp" | "generator";
 type View = PopupView;
 
@@ -131,6 +133,17 @@ function loadCollapsed(): Set<string> {
  * générateur. On y lit, remplit, copie, crée, modifie et supprime des
  * identifiants ; pour le reste (dossiers, autres types, partage), « Ouvrir
  * le coffre » mène à l'interface web. */
+/** Après un verrouillage : la session verrouillée s'il y en a une (ses
+ * jetons reprennent du service pour la rouvrir), sinon l'écran de connexion. */
+async function lockedScreen(): Promise<Screen> {
+  const reason = await lockReason();
+  const locked = await loadLocked();
+  if (!locked) return { kind: "login", reason };
+  setBaseUrl(locked.serverUrl);
+  setTokens(locked.tokens);
+  return { kind: "locked", locked, reason };
+}
+
 export function Popup() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [screen, setScreen] = useState<Screen>({ kind: "loading" });
@@ -238,7 +251,7 @@ export function Popup() {
       setTabId(tabInfo?.id ?? null);
       const restored = await loadSession();
       if (!restored) {
-        setScreen({ kind: "login", reason: await lockReason() });
+        setScreen(await lockedScreen());
         return;
       }
       // Le serveur, ou le coffre local par l'hôte natif.
@@ -285,10 +298,13 @@ export function Popup() {
   // Réglages de l'extension reçus d'un autre appareil.
   useEffect(() => onSettingsApplied(() => void loadSettings().then(setSettings)), []);
 
+  // Seulement coffre ouvert : verrouillé, rien de ce qu'on tapait (recherche,
+  // brouillon) ne reste en mémoire.
+  const vaultOpen = screen.kind === "vault";
   useEffect(() => {
-    if (!restored) return;
+    if (!restored || !vaultOpen) return;
     void savePopupState({ tab, view, query, filter, draft: view.kind === "new" || view.kind === "edit" ? draft : null, at: Date.now() });
-  }, [restored, tab, view, query, filter, draft]);
+  }, [restored, vaultOpen, tab, view, query, filter, draft]);
 
   const entries = useMemo<Entry[]>(() => {
     if (screen.kind !== "vault") return [];
@@ -373,11 +389,41 @@ export function Popup() {
     });
 
   const doLock = async () => {
+    // Plus « ouvert » d'abord : rien ne se réécrit après l'effacement.
+    setScreen({ kind: "loading" });
     await lock("manual");
     // Un coffre local : `api` revient au serveur.
     await closeLocal();
     go({ kind: "list" });
-    setScreen({ kind: "login", reason: "manual" });
+    setScreen(await lockedScreen());
+  };
+
+  // Une session ouverte (connexion, ou session verrouillée rouverte).
+  const opened = async (state: SessionState, tokens: TokenPair) => {
+    await saveSession(state, tokens);
+    await clearLocked();
+    await clearLockReason();
+    await touchLock(settings?.lockMinutes ?? 15);
+    setRestored(true);
+    setScreen({ kind: "vault", state });
+    if (!state.offline) void startSettingsSync(state.account.userKey);
+    // Ouvert sans le PIN (connexion, mot de passe, passkey) : il se réarme
+    // pour cette session, s'il est défini.
+    if (!state.offline && !state.local && settings?.serverUrl) void rearmPin(state, settings.serverUrl).catch(() => {});
+    void sync(state, {});
+  };
+
+  // « Se déconnecter » d'une session verrouillée : le serveur ferme la
+  // session (ses jetons sont encore là), puis tout s'efface ici.
+  const signOut = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // Injoignable ou déjà fermée : on efface quand même.
+    }
+    setTokens(null);
+    await lock("signout");
+    setScreen({ kind: "login", reason: "signout" });
   };
 
   // Modifier un élément qui a changé entre-temps : la fusion champ par
@@ -434,7 +480,7 @@ export function Popup() {
             <button onClick={() => go(view.kind === "settings" ? { kind: "list" } : { kind: "settings" })} className={`btn btn-icon ${view.kind === "settings" ? "btn-toggled" : "btn-ghost"}`} title={t("Réglages")} aria-label={t("Réglages")} aria-pressed={view.kind === "settings"}><IconSettings size={15} /></button>
             <button onClick={() => void doLock()} className="btn btn-ghost btn-icon" title={t("Verrouiller")} aria-label={t("Verrouiller")}><IconLock size={15} /></button>
           </span>
-        ) : screen.kind === "login" && <span className="tag">{t("Verrouillé")}</span>}
+        ) : (screen.kind === "login" || screen.kind === "locked") && <span className="tag">{t("Verrouillé")}</span>}
       </header>
       {screen.kind === "vault" && screen.state.offline && (
         <div role="status" className="shrink-0 px-3.5 pt-2.5">
@@ -454,20 +500,22 @@ export function Popup() {
         return <IntegrityBanner key={v.id} compact name={v.name} problems={entry.problems} canFix={canWrite(v.role)} nameOf={nameOf} onAccept={() => acceptProblems(v)} />;
       })}
 
-      {screen.kind === "login" ? (
+      {screen.kind === "locked" ? (
+        <UnlockView
+          locked={screen.locked}
+          reason={screen.reason}
+          onSession={async (state) => {
+            const tokens = currentTokens();
+            if (tokens) await opened(state, tokens);
+          }}
+          onSignOut={signOut}
+        />
+      ) : screen.kind === "login" ? (
         <LoginChooser
           settings={settings}
           reason={screen.reason}
           onSettings={(s) => { setSettings(s); void saveSettings(s); }}
-          onSession={async (state, tokens) => {
-            await saveSession(state, tokens);
-            await clearLockReason();
-            await touchLock(settings.lockMinutes);
-            setRestored(true);
-            setScreen({ kind: "vault", state });
-            if (!state.offline) void startSettingsSync(state.account.userKey);
-            void sync(state, {});
-          }}
+          onSession={opened}
         />
       ) : view.kind === "settings" ? (
         <SettingsView settings={settings} state={screen.kind === "vault" ? screen.state : null} say={say} onSettings={(s) => { setSettings(s); void saveSettings(s).then(() => settingsChanged("extension")); void touchLock(s.lockMinutes); }} onIconsFetched={() => void reloadCache()} onBack={() => go({ kind: "list" })} />
@@ -900,6 +948,12 @@ function SettingsView({ settings, state, say, onSettings, onIconsFetched, onBack
             </SettingRow>
             <ClipboardSelect />
             {state && <OfflineSetting session={state} notify={say} error={say} />}
+            {state && !state.local && !state.offline && settings.serverUrl && (
+              <>
+                <UnlockSettings state={state} serverUrl={settings.serverUrl} say={say} />
+                <PinSettings state={state} serverUrl={settings.serverUrl} say={say} />
+              </>
+            )}
           </div>
         </section>
         <section className="flex flex-col gap-2">

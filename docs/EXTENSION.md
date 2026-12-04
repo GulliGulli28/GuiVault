@@ -206,7 +206,8 @@ ouverte.
 |---|---|
 | `src/Popup.tsx` | tout l'écran : connexion (+ TOTP), liste, remplissage, générateur, réglages |
 | `src/vaultops.ts` | écrire dans le coffre depuis l'extension (créer, modifier, supprimer, déplacer un identifiant) en tenant le cache d'items à jour |
-| `src/store.ts` | la session dans `chrome.storage.session` (jetons, clés du compte, clés et noms des vaults, items déchiffrés) ; réglages dans `chrome.storage.local` |
+| `src/store.ts` | la session dans `chrome.storage.session` (jetons, clés du compte, clés et noms des vaults, items déchiffrés), la session verrouillée (`locked`) et le PIN scellé ; réglages et passkeys de déverrouillage dans `chrome.storage.local` |
+| `src/Unlock.tsx`, `src/unlock.ts` | rouvrir une session verrouillée : mot de passe maître, passkey de l'extension, PIN ; « Se déconnecter » ; la ligne « Déverrouiller avec une passkey » des réglages ([`DEVERROUILLAGE.md`](DEVERROUILLAGE.md)) |
 | `src/background.ts` | le service worker : badge, messages du script de page, raccourci, alarmes de verrouillage et d'effacement du presse-papiers |
 | `offscreen.html`, `src/offscreen.ts`, `src/clipboardDom.ts` | lire et vider le presse-papiers sans focus (`execCommand`) : dans un document hors écran que le worker ouvre le temps de l'opération (Chrome), dans la page d'arrière-plan (Firefox) |
 | `src/content.ts` | le script de page, dans chaque cadre : remplit sur ordre (popup, raccourci) et, chargé sur toutes les pages `http(s)`, repère les champs de mot de passe pour y poser le bouton GuiVault ; l'interface injectée vit dans une shadow root fermée et n'obéit qu'aux vrais clics |
@@ -221,7 +222,13 @@ Le service worker MV3 meurt au bout de 30 s d'inactivité : il ne peut rien
 « garder ». D'où `chrome.storage.session` — mémoire du navigateur, jamais
 sur disque, effacée à sa fermeture, réservée aux contextes de l'extension.
 Chaque ouverture du popup repousse l'alarme de verrouillage
-(`Verrouiller après`) ; à l'échéance, tout est effacé.
+(`Verrouiller après`). Verrouiller (à l'échéance, ou par le bouton) efface
+les clés et les items déchiffrés ; une session du serveur garde ses jetons,
+son profil et son compte enveloppé (`locked`) et se rouvre sans second
+facteur : mot de passe maître, passkey de l'extension ou PIN
+([`DEVERROUILLAGE.md`](DEVERROUILLAGE.md)). « Se déconnecter » (écran
+verrouillé) ferme la session du serveur et efface tout ; un coffre local,
+une copie hors ligne ou une session expirée aussi.
 
 Le popup fait sa cryptographie lui-même (c'est une page) et parle
 directement au serveur : l'API a un CORS ouvert (`routes/mod.rs`) — elle

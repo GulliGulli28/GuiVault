@@ -360,6 +360,27 @@ export async function resumeWithUserKey(userKey: Uint8Array, blobs: AccountBlobs
   return openSession(user, account, blobs);
 }
 
+/** Rouvre un compte du serveur verrouillé avec le mot de passe maître : la
+ * dérivation se fait ici, sur le compte enveloppé gardé au verrouillage
+ * (paramètres d'une connexion réussie), sans nouvelle connexion ni second
+ * facteur — la session du serveur continue (extension, `docs/DEVERROUILLAGE.md`). */
+export async function resumeWithPassword(password: string, blobs: AccountBlobs): Promise<SessionState> {
+  const master = await c.deriveMasterKey(password, unb64(blobs.kdf_salt), blobs.kdf);
+  master.authKey.fill(0);
+  let account: UnlockedAccount;
+  try {
+    account = c.unlockAccount(master.stretchedKey, unb64(blobs.protected_user_key), unb64(blobs.protected_private_key));
+  } catch {
+    throw new Error(t("Mot de passe maître incorrect."));
+  } finally {
+    master.stretchedKey.fill(0);
+  }
+  // La user key devient celle de la session (même tableau) ; cette copie de
+  // la clé privée, elle, ne sert plus.
+  account.keypair.privateKey.fill(0);
+  return resumeWithUserKey(account.userKey, blobs);
+}
+
 /** Ce qui vient d'être verrouillé (pas fermé) : l'accueil de l'app y revient
  * tout droit, prêt à le rouvrir. Un coffre local, ou un compte du serveur
  * (ses jetons restent, `App.lockNow`). */

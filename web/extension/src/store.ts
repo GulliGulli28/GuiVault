@@ -8,8 +8,8 @@
 import { setTokens } from "../../src/lib/api";
 import { deserializeSession, serializeSession, type StoredSession } from "../../src/lib/persist";
 import type { ManifestProblem } from "../../src/lib/manifest";
-import type { DecodedItem, SessionState } from "../../src/lib/session";
-import type { Payload, TokenPair } from "../../src/lib/types";
+import type { AccountBlobs, DecodedItem, SessionState } from "../../src/lib/session";
+import type { Payload, TokenPair, UserProfile } from "../../src/lib/types";
 
 export const LOCK_ALARM = "guivault-lock";
 
@@ -92,10 +92,14 @@ export async function saveSession(state: SessionState, tokens: TokenPair) {
   await chrome.storage.session.set({ session: serializeSession(state, tokens) });
 }
 
+/** Les jetons tournent à chaque rafraîchissement : ceux de la session
+ * ouverte, ou ceux d'une session verrouillée qu'on rouvre. */
 export async function saveTokens(tokens: TokenPair) {
-  const r = await chrome.storage.session.get("session");
+  const r = await chrome.storage.session.get(["session", "locked"]);
   const s = r.session as StoredSession | undefined;
   if (s) await chrome.storage.session.set({ session: { ...s, tokens } });
+  const l = r.locked as LockedSession | undefined;
+  if (l) await chrome.storage.session.set({ locked: { ...l, tokens } });
 }
 
 export async function loadItemsCache(): Promise<ItemsCache> {
@@ -160,17 +164,124 @@ export async function recentFill(tabId: number): Promise<string | null> {
   return e && Date.now() - e.at < RECENT_FILL_TTL_MS ? e.id : null;
 }
 
-export type LockReason = "manual" | "timeout" | "expired";
+export type LockReason = "manual" | "timeout" | "expired" | "signout";
 
-/** Efface tout ce qui est secret. Le prochain popup demande le mot de
- * passe maître — et dit pourquoi (`reason`). */
+/** Une session du serveur verrouillée (`docs/DEVERROUILLAGE.md`) : les clés
+ * et les items déchiffrés sont effacés ; restent les jetons (la session du
+ * serveur continue), le profil et le compte enveloppé — de quoi rouvrir avec
+ * le mot de passe maître, une passkey ou le PIN, sans second facteur. */
+export interface LockedSession {
+  serverUrl: string;
+  tokens: TokenPair;
+  user: UserProfile;
+  blobs: AccountBlobs;
+  at: number;
+}
+
+export async function loadLocked(): Promise<LockedSession | null> {
+  const r = await chrome.storage.session.get("locked");
+  return (r.locked as LockedSession | undefined) ?? null;
+}
+
+/** Rouverte : la session ouverte la remplace. */
+export async function clearLocked() {
+  await chrome.storage.session.remove("locked");
+}
+
+/** Ce qui survit au verrouillage, en plus de la session verrouillée : le
+ * PIN scellé et l'effacement du presse-papiers en attente. */
+const KEPT_WHEN_LOCKED = ["locked", "pin"] as const;
+
+/** Verrouille. Une session du serveur passe à l'état verrouillé ; un coffre
+ * local, une copie hors ligne, une session expirée ou « Se déconnecter »
+ * (`signout`) effacent tout — le prochain popup demande le mot de passe
+ * maître, et dit pourquoi (`reason`). */
 export async function lock(reason: LockReason = "manual") {
+  const r = await chrome.storage.session.get(["session", CLIPBOARD_CLEAR_KEY, ...KEPT_WHEN_LOCKED]);
+  const kept: Record<string, unknown> = {};
   // Verrouiller n'annule pas l'effacement du presse-papiers en attente.
-  const pending = await chrome.storage.session.get(CLIPBOARD_CLEAR_KEY);
+  if (r[CLIPBOARD_CLEAR_KEY]) kept[CLIPBOARD_CLEAR_KEY] = r[CLIPBOARD_CLEAR_KEY];
+  if (reason === "manual" || reason === "timeout") {
+    const s = r.session as StoredSession | undefined;
+    const settings = await loadSettings();
+    if (s && s.blobs && !s.offline && !s.local && settings.serverUrl) {
+      kept.locked = { serverUrl: settings.serverUrl, tokens: s.tokens, user: s.user, blobs: s.blobs, at: Date.now() } satisfies LockedSession;
+    } else if (r.locked) kept.locked = r.locked;
+    if (kept.locked && r.pin) kept.pin = r.pin;
+  }
   await chrome.storage.session.clear();
-  if (pending[CLIPBOARD_CLEAR_KEY]) await chrome.storage.session.set(pending);
+  if (Object.keys(kept).length) await chrome.storage.session.set(kept);
   await chrome.alarms.clear(LOCK_ALARM);
   await chrome.storage.local.set({ lockReason: reason });
+}
+
+// ─── Déverrouiller sans le mot de passe ─────────────────────────────────────
+
+/** Le PIN posé pour cette session (`docs/DEVERROUILLAGE.md`, étape 3) : la
+ * user key scellée sous `Argon2id(PIN) ‖ part du serveur`. En mémoire
+ * seulement : il meurt avec le navigateur, et avec la session. */
+export interface PinSeal {
+  userId: string;
+  salt: string;
+  sealed: string;
+}
+
+export async function loadPin(): Promise<PinSeal | null> {
+  const r = await chrome.storage.session.get("pin");
+  return (r.pin as PinSeal | undefined) ?? null;
+}
+
+export async function savePin(pin: PinSeal | null) {
+  if (pin) await chrome.storage.session.set({ pin });
+  else await chrome.storage.session.remove("pin");
+}
+
+/** Le PIN lui-même, scellé sous la user key (`sealPinText`), sur le disque :
+ * il ne s'ouvre qu'une fois le compte rouvert (mot de passe ou passkey), et
+ * sert alors à réarmer le PIN pour la nouvelle session — sans le redemander
+ * à chaque démarrage du navigateur. Un par compte et par serveur. */
+export interface PinSetting {
+  serverUrl: string;
+  userId: string;
+  sealedPin: string;
+}
+
+export async function loadPinSetting(serverUrl: string, userId: string): Promise<PinSetting | null> {
+  const r = await chrome.storage.local.get("pinSettings");
+  return ((r.pinSettings as PinSetting[] | undefined) ?? []).find((p) => p.serverUrl === serverUrl && p.userId === userId) ?? null;
+}
+
+export async function savePinSetting(serverUrl: string, userId: string, entry: PinSetting | null) {
+  const r = await chrome.storage.local.get("pinSettings");
+  const others = ((r.pinSettings as PinSetting[] | undefined) ?? []).filter((p) => !(p.serverUrl === serverUrl && p.userId === userId));
+  await chrome.storage.local.set({ pinSettings: entry ? [...others, entry] : others });
+}
+
+/** La passkey de l'extension (étape 2) : l'identifiant WebAuthn, le sel de
+ * la PRF et la user key scellée sous la clé qu'elle tire. Sur le disque
+ * (`storage.local`) : sans l'authentificateur, rien ne s'ouvre. Une par
+ * compte et par serveur. */
+export interface PasskeyUnlock {
+  serverUrl: string;
+  userId: string;
+  credentialId: string;
+  salt: string;
+  sealed: string;
+  createdAt: string;
+}
+
+export async function loadPasskeyUnlocks(): Promise<PasskeyUnlock[]> {
+  const r = await chrome.storage.local.get("passkeyUnlock");
+  return (r.passkeyUnlock as PasskeyUnlock[] | undefined) ?? [];
+}
+
+export async function findPasskeyUnlock(serverUrl: string, userId: string): Promise<PasskeyUnlock | null> {
+  return (await loadPasskeyUnlocks()).find((p) => p.serverUrl === serverUrl && p.userId === userId) ?? null;
+}
+
+export async function savePasskeyUnlock(serverUrl: string, userId: string, entry: PasskeyUnlock | null) {
+  const others = (await loadPasskeyUnlocks()).filter((p) => !(p.serverUrl === serverUrl && p.userId === userId));
+  await chrome.storage.local.set({ passkeyUnlock: entry ? [...others, entry] : others });
 }
 
 // ─── Presse-papiers ─────────────────────────────────────────────────────────

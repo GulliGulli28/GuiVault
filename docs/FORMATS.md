@@ -143,6 +143,16 @@ morceau i = seal(clé du fichier, octets, "guivault/v1/attachment\0" ‖ id ‖ 
 | Contenu d'un lien de partage | `HKDF(secret ‖ [clé du mot de passe], "guivault/v1/send/enc")` | `guivault/v1/send\0` ‖ send_id |
 | Morceau du fichier d'un lien | même clé | `guivault/v1/send-file\0` ‖ send_id ‖ `\0` ‖ i ‖ `\0` ‖ dernier |
 | User key sous une passkey | `HKDF(sortie PRF, "guivault/v1/passkey-key")` | `guivault/v1/passkey-user-key\0` ‖ credential_id |
+| User key sous la passkey de l'extension | `HKDF(sortie PRF, "guivault/v1/extension-unlock")` | `guivault/v1/extension-unlock\0` ‖ user_id |
+| User key sous le PIN de l'extension | `HKDF(p ‖ part du serveur, "guivault/v1/extension-pin")`, `p` = 32 premiers octets d'`Argon2id(PIN, sel 16 o, 64 Mio, 3 passes)` en 64 | `guivault/v1/extension-pin\0` ‖ user_id |
+| Le PIN de l'extension, gardé pour le réarmer | user key | `guivault/v1/extension-pin-text\0` ‖ user_id |
+
+Les trois dernières ne quittent pas le navigateur (`chrome.storage.local`
+pour la passkey et le PIN gardé, `chrome.storage.session` pour la user key
+sous le PIN) et ne servent qu'à
+rouvrir une session verrouillée ([`DEVERROUILLAGE.md`](DEVERROUILLAGE.md)) :
+rien à relire pour `gv recover`. Les 32 derniers octets de l'Argon2id du
+PIN sont le vérificateur présenté au serveur, qui n'en garde que le SHA-256.
 
 Le secret d'un lien (16 o) est dans le fragment de l'URL,
 `#/send/<id>/<b64url(secret)>` ; la clé de son mot de passe facultatif est

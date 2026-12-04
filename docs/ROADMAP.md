@@ -181,8 +181,13 @@ paramètres ou formats anciens.
   ([`PASSKEYS.md`](PASSKEYS.md), « Clé de sécurité »). En option, exigée :
   le code TOTP est alors refusé, les codes de récupération restent le
   recours.
-- [ ] Passkey et **code PIN dans l'extension** (ses pages ont leur propre
-  origine).
+- [x] Passkey et **code PIN dans l'extension** ([`DEVERROUILLAGE.md`](DEVERROUILLAGE.md)) :
+  verrouiller garde la session du serveur (rouvrir sans second facteur) ;
+  une passkey propre à l'extension (PRF, identifiant de site = l'extension)
+  ou un PIN dont la clé mêle une part gardée par le serveur, effacée au
+  5ᵉ mauvais essai. Reste : essayer la passkey sur un vrai poste (Windows
+  Hello qui ferme le popup ?), Firefox ; signer avec la clé de sécurité à
+  la connexion depuis l'extension (page du serveur en relais).
 - [ ] Alias d'e-mail dans le générateur (SimpleLogin / addy.io), comme
   Proton Pass — moins prioritaire.
 
