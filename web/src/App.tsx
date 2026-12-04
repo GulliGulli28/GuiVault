@@ -85,7 +85,7 @@ export default function App({ Welcome = LoginScreen }: { Welcome?: ComponentType
   const restored = useRef(loadWebSession());
   const [session, setSession] = useState<SessionState | null>(() => (restored.current !== null && restored.current !== "expired" ? restored.current.state : null));
   const [vaultTicks, setVaultTicks] = useState<Record<string, number>>({});
-  const { toasts, notify, error, dismiss } = useToasts();
+  const { toasts, notify, error, dismiss, clear: clearToasts } = useToasts();
   const route = useRoute();
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -132,11 +132,12 @@ export default function App({ Welcome = LoginScreen }: { Welcome?: ComponentType
       if (sessionRef.current) {
         clearWebSession();
         setSession(null);
+        clearToasts();
         error(t("Session expirée ou révoquée : reconnectez-vous."));
       }
     });
     return () => setSessionLostHandler(null);
-  }, [error]);
+  }, [error, clearToasts]);
 
   // Reprise après rechargement : les jetons, puis `/sync` pour les
   // invitations et les vaults qui ont bougé entre-temps.
@@ -170,8 +171,10 @@ export default function App({ Welcome = LoginScreen }: { Welcome?: ComponentType
     wipe(s);
     setSession(null);
     navigate({ page: "home" });
+    // Les messages de la session ne la suivent pas sur l'écran verrouillé.
+    clearToasts();
     (tone === "error" ? error : notify)(message);
-  }, [error, notify]);
+  }, [error, notify, clearToasts]);
   // « Verrouiller » (barre latérale, Ctrl+L dans l'application) : les clés
   // s'effacent, la session du serveur reste ; on rouvre avec le mot de passe.
   const lockByHand = useCallback(() => lockNow(t("Verrouillé."), "notify"), [lockNow]);
@@ -255,7 +258,8 @@ export default function App({ Welcome = LoginScreen }: { Welcome?: ComponentType
     if (s) wipe(s);
     setSession(null);
     navigate({ page: "home" });
-  }, []);
+    clearToasts();
+  }, [clearToasts]);
 
   // La recherche globale : Ctrl+K (Cmd+K), partout, même dans un champ.
   const [search, setSearch] = useState(false);

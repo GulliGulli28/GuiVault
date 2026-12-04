@@ -347,7 +347,10 @@ export function useToasts() {
   }, [dismiss]);
   const notify = useCallback((m: string) => push("info", m), [push]);
   const error = useCallback((m: string) => push("error", m), [push]);
-  return { toasts, notify, error, dismiss };
+  /** Tout effacer : ce qui parlait d'une session n'a plus de sens une fois
+   * qu'elle est verrouillée ou fermée. */
+  const clear = useCallback(() => setToasts([]), []);
+  return { toasts, notify, error, dismiss, clear };
 }
 
 export function Toasts({ toasts, onDismiss }: { toasts: Toast[]; onDismiss: (id: number) => void }) {
