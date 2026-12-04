@@ -167,6 +167,13 @@ fn opens_browser_emergency_envelope() {
         .is_err()
     );
     assert!(unwrap_vault_key(&account, vault_id, &h(&v["item_key_blob"])).is_err());
+    // La même, remise à un contact d'urgence : ni enveloppe de lecteur, ni
+    // enveloppe d'urgence d'un vault.
+    let blob = h(&v["emergency_item_key_blob"]);
+    let item = unwrap_emergency_item_key(&account, vault_id, item_id, &blob).unwrap();
+    assert_eq!(item.key.as_bytes().as_slice(), h(&v["vault_key"]));
+    assert!(unwrap_item_key(&account, vault_id, item_id, &blob).is_err());
+    assert!(unwrap_emergency_key(&account, vault_id, &blob).is_err());
 }
 
 #[test]

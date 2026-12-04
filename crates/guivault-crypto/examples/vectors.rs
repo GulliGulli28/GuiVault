@@ -50,6 +50,8 @@ fn main() {
     // La clé propre d'un élément à lecture restreinte (la vault key en
     // tient lieu : seul le contexte compte ici).
     let item_key_env = wrap_item_key(&sender, &account.keypair.public, vault_id, item_id, &vault_key).unwrap();
+    let emergency_item_key =
+        wrap_emergency_item_key(&sender, &account.keypair.public, vault_id, item_id, &vault_key).unwrap();
 
     // Un lien de partage, sans puis avec mot de passe.
     let send_secret: [u8; SEND_SECRET_LEN] = *b"link-secret-16by";
@@ -132,6 +134,7 @@ fn main() {
             "emergency_key": hex(&emergency),
             "item_key": hex(&item_key_env),
             "item_key_item_id": item_id,
+            "emergency_item_key": hex(&emergency_item_key),
         },
         "send": {
             "secret": hex(&send_secret),

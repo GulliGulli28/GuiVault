@@ -74,7 +74,7 @@ un serveur compromis, ou la base volée, la contournerait (règle n°1).
 | Web, extension | Groupes dans les réglages du vault ; panneau « Droits » sur la fiche (admins) ; ligne « Élément restreint » ; ouvrir un élément restreint avec sa clé ; boutons d'écriture masqués quand on ne peut pas. |
 | Rotation de clé du vault | Les clés d'élément ne changent pas ; retirer un membre du vault re-chiffre les éléments restreints qu'il lisait. |
 | Invitations, rôles, groupes | Rien pour un nouveau membre (liste explicite). Un nouvel admin, un membre ajouté à un groupe lecteur attend sa clé : le client d'un admin la lui pose à l'ouverture du vault (`repairItemKeys`, empreinte vérifiée). Qui sort d'un groupe ou n'est plus admin perd son enveloppe (`prune_item_keys`) ; il a pu garder la clé : « Renouveler sa clé ». |
-| Accès d'urgence | Pas encore : les éléments restreints restent fermés au contact (marqués, sans enveloppe). |
+| Accès d'urgence | Le propriétaire (qui lit tout) enveloppe la clé de chaque élément restreint pour ses contacts d'urgence (`wrap_emergency_item_key`, table `emergency_item_keys`), remise avec le vault une fois l'accès accordé. Son client le fait à chaque synchronisation (`repairEmergencyItemKeys`) ; une clé renouvelée efface l'enveloppe, refaite à sa prochaine connexion — d'ici là, l'élément reste fermé au contact. |
 | Déplacer, copier vers un autre vault | L'élément y arrive sous la clé de ce vault, sans restriction : ses lecteurs et ses règles ne suivent pas. |
 | Coffre local, transfert | Pas de membres, donc pas de règles : copier un vault vers un coffre local garde les éléments en clair pour soi, sans leurs règles (dit dans le dialogue). |
 | `gv`, `gv recover` | Ouvrir un élément restreint avec son enveloppe ; `FORMATS.md` décrit l'enveloppe et la table. |
@@ -100,7 +100,12 @@ un serveur compromis, ou la base volée, la contournerait (règle n°1).
    du vault laisse les éléments restreints tels quels, « Qui peut le lire »
    dans « Droits… », clés posées par les admins ; `gv` et `gv recover` les
    ouvrent. Tests `restricted_items_open_only_for_their_readers_and_follow_groups`,
-   `restricted.test.ts`. Reste : l'accès d'urgence.
+   `restricted.test.ts`.
+4. **Accès d'urgence** — fait : migration `0020` (`emergency_item_keys`),
+   `GET /emergency/item-keys/missing` et `POST /emergency/item-keys`
+   (donneur), enveloppes jointes aux items remis au contact, qui vérifie
+   qu'elles viennent du donneur. Test
+   `emergency_access_opens_restricted_items_with_their_own_envelope`.
 
 Chaque étape se livre seule, avec ses tests (`tests/api.rs`, unitaires
 web, scénario E2E de l'app pour les étapes 2 et 3).

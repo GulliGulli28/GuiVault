@@ -24,8 +24,9 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
 use guivault_protocol::{
-    CreateEmergencyGrantRequest, EmergencyGrant, EmergencyOverview, EmergencyParty, EmergencyStatus, EmergencyVault,
-    EmergencyVaultKey, EmergencyVaultRef, ItemsPage, ServerEvent, UpdateEmergencyGrantRequest, VaultKind,
+    AddEmergencyItemKeysRequest, CreateEmergencyGrantRequest, EmergencyGrant, EmergencyOverview, EmergencyParty,
+    EmergencyStatus, EmergencyVault, EmergencyVaultKey, EmergencyVaultRef, ItemsPage, MissingEmergencyItemKey,
+    ServerEvent, UpdateEmergencyGrantRequest, VaultKind,
 };
 use sqlx::{PgConnection, PgExecutor};
 use std::collections::{HashMap, HashSet};
@@ -198,18 +199,26 @@ async fn check_vaults(db: &mut PgConnection, grantor: Uuid, vaults: &[EmergencyV
     Ok(())
 }
 
+/// Les vaults confiés deviennent exactement `vaults`. Un vault qui reste
+/// garde ses enveloppes de clés d'élément (`emergency_item_keys`) : elles ne
+/// dépendent pas de la clé du vault.
 async fn replace_vaults(db: &mut PgConnection, grant_id: Uuid, vaults: &[EmergencyVaultKey]) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM emergency_vault_keys WHERE grant_id = $1")
+    let ids: Vec<Uuid> = vaults.iter().map(|v| v.vault_id).collect();
+    sqlx::query("DELETE FROM emergency_vault_keys WHERE grant_id = $1 AND vault_id <> ALL($2)")
         .bind(grant_id)
+        .bind(&ids)
         .execute(&mut *db)
         .await?;
     for v in vaults {
-        sqlx::query("INSERT INTO emergency_vault_keys (grant_id, vault_id, wrapped_vault_key) VALUES ($1, $2, $3)")
-            .bind(grant_id)
-            .bind(v.vault_id)
-            .bind(&v.wrapped_vault_key)
-            .execute(&mut *db)
-            .await?;
+        sqlx::query(
+            "INSERT INTO emergency_vault_keys (grant_id, vault_id, wrapped_vault_key) VALUES ($1, $2, $3)
+             ON CONFLICT (grant_id, vault_id) DO UPDATE SET wrapped_vault_key = EXCLUDED.wrapped_vault_key",
+        )
+        .bind(grant_id)
+        .bind(v.vault_id)
+        .bind(&v.wrapped_vault_key)
+        .execute(&mut *db)
+        .await?;
     }
     Ok(())
 }
@@ -622,10 +631,23 @@ pub async fn items(
         .await?
         .ok_or_else(|| AppError::not_found("vault"))?;
     // Avec le manifeste : le contact vérifie ce qu'on lui remet comme un membre.
-    // Les éléments à lecture restreinte restent fermés au contact
-    // (`docs/DROITS.md`) : marqués, sans enveloppe.
+    // Un élément à lecture restreinte vient avec l'enveloppe d'urgence de sa
+    // clé (`docs/DROITS.md`), si le donneur l'a posée — sinon marqué, fermé.
     let mut page = db::items_page(&state.db, vault_id, None).await?;
     db::attach_item_keys(&state.db, vault_id, Uuid::nil(), &mut page.items).await?;
+    if page.items.iter().any(|it| it.restricted) {
+        let keys: Vec<(Uuid, Vec<u8>)> = sqlx::query_as(
+            "SELECT item_id, wrapped_key FROM emergency_item_keys WHERE grant_id = $1 AND vault_id = $2",
+        )
+        .bind(id)
+        .bind(vault_id)
+        .fetch_all(&state.db)
+        .await?;
+        let mut keys: HashMap<Uuid, Vec<u8>> = keys.into_iter().collect();
+        for it in page.items.iter_mut().filter(|it| it.restricted) {
+            it.item_key = keys.remove(&it.id);
+        }
+    }
     Ok(Json(page))
 }
 
@@ -644,6 +666,102 @@ pub async fn attachment_chunk(
         .await?
         .ok_or_else(|| AppError::not_found("vault"))?;
     super::attachments::chunk_bytes(&state.db, vault_id, attachment_id, index).await
+}
+
+// ─── Clés des éléments restreints (`docs/DROITS.md`) ────────────────────────
+
+/// Les éléments restreints des vaults que le donneur confie (et possède
+/// toujours) dont un contact n'a pas encore l'enveloppe d'urgence — avec
+/// l'enveloppe du donneur lui-même, qu'il ouvre pour la refaire.
+const MISSING_EMERGENCY_ITEM_KEYS: &str = "
+    SELECT k.grant_id, k.vault_id, i.id AS item_id, ik.wrapped_key AS own_key
+    FROM emergency_vault_keys k
+    JOIN emergency_grants g ON g.id = k.grant_id AND g.grantor_id = $1
+    JOIN vault_members m ON m.vault_id = k.vault_id AND m.user_id = $1 AND m.role = 'owner'
+    JOIN items i ON i.vault_id = k.vault_id AND i.deleted_at IS NULL
+        AND EXISTS (SELECT 1 FROM item_readers r WHERE r.vault_id = i.vault_id AND r.item_id = i.id)
+    JOIN item_keys ik ON ik.vault_id = i.vault_id AND ik.item_id = i.id AND ik.user_id = $1
+    WHERE NOT EXISTS (SELECT 1 FROM emergency_item_keys e
+                      WHERE e.grant_id = k.grant_id AND e.vault_id = k.vault_id AND e.item_id = i.id)";
+
+#[derive(sqlx::FromRow)]
+struct MissingRow {
+    grant_id: Uuid,
+    vault_id: Uuid,
+    item_id: Uuid,
+    own_key: Vec<u8>,
+}
+
+/// `GET /emergency/item-keys/missing` (le donneur) : les enveloppes d'urgence
+/// de clés d'élément à poser — élément restreint après la désignation, clé
+/// renouvelée, vault ajouté.
+pub async fn missing_item_keys(
+    State(state): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<Json<Vec<MissingEmergencyItemKey>>> {
+    let rows = sqlx::query_as::<_, MissingRow>(&format!(
+        "{MISSING_EMERGENCY_ITEM_KEYS} ORDER BY k.grant_id, k.vault_id, i.id"
+    ))
+    .bind(user.id)
+    .fetch_all(&state.db)
+    .await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| MissingEmergencyItemKey {
+                grant_id: r.grant_id,
+                vault_id: r.vault_id,
+                item_id: r.item_id,
+                own_key: r.own_key,
+            })
+            .collect(),
+    ))
+}
+
+/// `POST /emergency/item-keys` (le donneur) : poser des enveloppes qui
+/// manquent — seulement celles-là.
+pub async fn add_item_keys(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<AddEmergencyItemKeysRequest>,
+) -> ApiResult<StatusCode> {
+    for k in &req.keys {
+        validate::emergency_key(&k.wrapped_key)?;
+    }
+    let mut tx = state.db.begin().await?;
+    let missing: HashSet<(Uuid, Uuid, Uuid)> = sqlx::query_as::<_, MissingRow>(MISSING_EMERGENCY_ITEM_KEYS)
+        .bind(user.id)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(|r| (r.grant_id, r.vault_id, r.item_id))
+        .collect();
+    for k in &req.keys {
+        if !missing.contains(&(k.grant_id, k.vault_id, k.item_id)) {
+            return Err(AppError::bad_request(
+                "unexpected_key",
+                format!("{} n'attend pas de clé pour {}", k.grant_id, k.item_id),
+            ));
+        }
+        sqlx::query(
+            "INSERT INTO emergency_item_keys (grant_id, vault_id, item_id, wrapped_key) VALUES ($1, $2, $3, $4)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(k.grant_id)
+        .bind(k.vault_id)
+        .bind(k.item_id)
+        .bind(&k.wrapped_key)
+        .execute(&mut *tx)
+        .await?;
+    }
+    Audit::new("emergency.item_keys")
+        .actor(user.id)
+        .ip(ip)
+        .meta(serde_json::json!({ "keys": req.keys.len() }))
+        .write(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ─── Rotation et transfert (appelés par `vaults`) ───────────────────────────

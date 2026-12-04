@@ -6450,3 +6450,205 @@ async fn restricted_items_open_only_for_their_readers_and_follow_groups() {
     let readers: Vec<ItemReaders> = bob.get(&format!("/vaults/{vid}/readers")).await;
     assert!(readers.is_empty());
 }
+
+#[tokio::test]
+async fn emergency_access_opens_restricted_items_with_their_own_envelope() {
+    let Some(server) = TestServer::start(RegistrationMode::Open).await else {
+        return;
+    };
+    let alice = User::register(&server, "alice@t.io", "pw-alice").await;
+    let bob = User::register(&server, "bob@t.io", "pw-bob").await;
+    let erin = User::register(&server, "erin@t.io", "pw-erin").await;
+    let db = server.db().await;
+    let (vault, key) = alice.create_vault("Infra").await;
+    add_member(&alice, &vault, &key, &bob, Role::Reader).await;
+    let (vid, item) = (vault.id, Uuid::new_v4());
+    let (s, i) = (vid.to_string(), item.to_string());
+    status!(
+        alice.put_item(vid, &key, item, "note", "ldap", None).await,
+        StatusCode::CREATED
+    );
+
+    // Alice restreint l'élément à Bob (une enveloppe pour chacun d'eux).
+    let restrict = |k: &gc::SymmetricKey, base: i64| {
+        let keys = [&alice, &bob]
+            .iter()
+            .map(|u| ItemKeyEnvelope {
+                user_id: u.profile.id,
+                wrapped_key: gc::wrap_item_key(&alice.account.keypair, &u.account.keypair.public, &s, &i, k).unwrap(),
+            })
+            .collect();
+        alice
+            .req(reqwest::Method::PUT, &format!("/vaults/{vid}/items/{item}/readers"))
+            .json(&PutItemReadersRequest {
+                readers: vec![ItemReader {
+                    user_id: Some(bob.profile.id),
+                    group_id: None,
+                }],
+                ciphertext: gc::seal_item(k, &s, &i, "note", b"ldap").unwrap(),
+                keys,
+                versions: vec![],
+                base_revision: base,
+                manifest: None,
+            })
+            .send()
+    };
+    let revision = || async {
+        let page: ItemsPage = alice.get(&format!("/vaults/{vid}/items")).await;
+        page.items.into_iter().find(|it| it.id == item).unwrap().revision
+    };
+    let k1 = gc::SymmetricKey::random();
+    status!(restrict(&k1, revision().await).await.unwrap(), StatusCode::OK);
+
+    // Alice désigne Erin pour ce vault ; l'accès est accordé.
+    let req = CreateEmergencyGrantRequest {
+        grantee_id: erin.profile.id,
+        wait_days: 7,
+        vaults: vec![EmergencyVaultKey {
+            vault_id: vid,
+            wrapped_vault_key: gc::wrap_emergency_key(&alice.account.keypair, &erin.account.keypair.public, &s, &key)
+                .unwrap(),
+        }],
+    };
+    let body = status!(
+        alice
+            .req(reqwest::Method::POST, "/emergency")
+            .json(&req)
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::CREATED
+    );
+    let gid = serde_json::from_str::<EmergencyGrant>(&body).unwrap().id;
+    for what in ["accept", "request"] {
+        status!(
+            erin.req(reqwest::Method::POST, &format!("/emergency/{gid}/{what}"))
+                .send()
+                .await
+                .unwrap(),
+            StatusCode::OK
+        );
+    }
+    sqlx::query("UPDATE emergency_grants SET requested_at = now() - interval '8 days' WHERE id = $1")
+        .bind(gid)
+        .execute(&db)
+        .await
+        .unwrap();
+    let erin_item = || async {
+        let page: ItemsPage = erin.get(&format!("/emergency/{gid}/vaults/{vid}/items")).await;
+        page.items.into_iter().find(|it| it.id == item).unwrap()
+    };
+
+    // Sans enveloppe d'urgence posée : marqué, fermé.
+    let it = erin_item().await;
+    assert!(it.restricted && it.item_key.is_none());
+
+    // Le client d'Alice voit ce qui manque, avec sa propre enveloppe.
+    let missing = || async {
+        alice
+            .get::<Vec<MissingEmergencyItemKey>>("/emergency/item-keys/missing")
+            .await
+    };
+    assert!(
+        bob.get::<Vec<MissingEmergencyItemKey>>("/emergency/item-keys/missing")
+            .await
+            .is_empty()
+    );
+    let m = missing().await;
+    assert_eq!(m.len(), 1);
+    assert_eq!((m[0].grant_id, m[0].vault_id, m[0].item_id), (gid, vid, item));
+    let own = gc::unwrap_item_key(&alice.account, &s, &i, &m[0].own_key).unwrap();
+    assert_eq!(own.key.as_bytes(), k1.as_bytes());
+    let add = |u: &User, item_id: Uuid, k: &gc::SymmetricKey| {
+        u.req(reqwest::Method::POST, "/emergency/item-keys")
+            .json(&AddEmergencyItemKeysRequest {
+                keys: vec![EmergencyItemKey {
+                    grant_id: gid,
+                    vault_id: vid,
+                    item_id,
+                    wrapped_key: gc::wrap_emergency_item_key(
+                        &alice.account.keypair,
+                        &erin.account.keypair.public,
+                        &s,
+                        &item_id.to_string(),
+                        k,
+                    )
+                    .unwrap(),
+                }],
+            })
+            .send()
+    };
+    // Seulement ce qui manque, et seulement par le donneur.
+    let body = status!(
+        add(&alice, Uuid::new_v4(), &own.key).await.unwrap(),
+        StatusCode::BAD_REQUEST
+    );
+    assert!(body.contains("unexpected_key"), "{body}");
+    status!(add(&bob, item, &own.key).await.unwrap(), StatusCode::BAD_REQUEST);
+    status!(add(&alice, item, &own.key).await.unwrap(), StatusCode::NO_CONTENT);
+    assert!(missing().await.is_empty());
+
+    // Erin ouvre l'élément ; son enveloppe ne passe pas pour celle d'un lecteur.
+    let it = erin_item().await;
+    let wrapped = it.item_key.clone().unwrap();
+    let opened = gc::unwrap_emergency_item_key(&erin.account, &s, &i, &wrapped).unwrap();
+    assert_eq!(opened.sender.as_ref(), Some(&alice.account.keypair.public));
+    assert_eq!(erin.open_item(&opened.key, &it), "ldap");
+    assert!(gc::unwrap_item_key(&erin.account, &s, &i, &wrapped).is_err());
+
+    // Renouveler les vaults confiés (même vault) garde l'enveloppe.
+    status!(
+        alice
+            .req(reqwest::Method::PATCH, &format!("/emergency/{gid}"))
+            .json(&UpdateEmergencyGrantRequest {
+                wait_days: None,
+                vaults: Some(req.vaults.clone()),
+            })
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::OK
+    );
+    assert!(erin_item().await.item_key.is_some());
+
+    // Une clé renouvelée efface l'enveloppe d'urgence : à refaire.
+    let k2 = gc::SymmetricKey::random();
+    status!(restrict(&k2, revision().await).await.unwrap(), StatusCode::OK);
+    assert!(erin_item().await.item_key.is_none());
+    let m = missing().await;
+    assert_eq!(m.len(), 1);
+    let own = gc::unwrap_item_key(&alice.account, &s, &i, &m[0].own_key).unwrap();
+    assert_eq!(own.key.as_bytes(), k2.as_bytes());
+
+    // Le vault retiré de la désignation emporte ses enveloppes.
+    status!(add(&alice, item, &own.key).await.unwrap(), StatusCode::NO_CONTENT);
+    let (other, other_key) = alice.create_vault("Autre").await;
+    status!(
+        alice
+            .req(reqwest::Method::PATCH, &format!("/emergency/{gid}"))
+            .json(&UpdateEmergencyGrantRequest {
+                wait_days: None,
+                vaults: Some(vec![EmergencyVaultKey {
+                    vault_id: other.id,
+                    wrapped_vault_key: gc::wrap_emergency_key(
+                        &alice.account.keypair,
+                        &erin.account.keypair.public,
+                        &other.id.to_string(),
+                        &other_key,
+                    )
+                    .unwrap(),
+                }]),
+            })
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::OK
+    );
+    let (left,): (i64,) = sqlx::query_as("SELECT count(*) FROM emergency_item_keys WHERE grant_id = $1")
+        .bind(gid)
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+    server.stop().await;
+}

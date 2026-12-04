@@ -2398,6 +2398,7 @@
  "lecture restreinte": "restricted reading",
  "Élément à lecture restreinte : réservé à certains membres de ce vault. Un admin peut vous l'ouvrir (Droits…).": "Restricted item: reserved to some members of this vault. An admin can open it to you (Rights…).",
  "Élément restreint": "Restricted item",
+ "Élément à lecture restreinte : sa clé ne vous a pas encore été confiée. Elle le sera à la prochaine connexion de {0}.": "Restricted item: its key has not been handed to you yet. It will be the next time {0} signs in.",
  "réservé à certains membres": "reserved to some members",
  "Élément à lecture restreinte : vous n'en êtes pas lecteur.": "Restricted item: you are not one of its readers.",
  "Lecteur inconnu dans ce vault.": "Unknown reader in this vault.",

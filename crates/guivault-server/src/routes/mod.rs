@@ -174,6 +174,8 @@ pub fn router(state: AppState) -> Router {
             "/emergency/{id}",
             axum::routing::patch(emergency::update).delete(emergency::delete),
         )
+        .route("/emergency/item-keys/missing", get(emergency::missing_item_keys))
+        .route("/emergency/item-keys", post(emergency::add_item_keys))
         .route("/emergency/{id}/accept", post(emergency::accept))
         .route("/emergency/{id}/request", post(emergency::request))
         .route("/emergency/{id}/approve", post(emergency::approve))

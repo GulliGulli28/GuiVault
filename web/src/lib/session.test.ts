@@ -1,7 +1,7 @@
 /** Connexion face à un serveur qui dicte des paramètres Argon2id trop
  * faibles au prelogin : la clé d'auth ne doit jamais partir. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { toBase64 } from "./bytes";
+import { fromBase64, toBase64 } from "./bytes";
 import * as c from "./crypto";
 import { kdfWeakerThan, pinKdf, pinnedKdf } from "./kdfPins";
 import { pinFingerprint } from "./pins";
@@ -23,10 +23,11 @@ afterEach(() => vi.unstubAllGlobals());
 
 /** Un faux serveur : `routes` associe la fin de l'URL à la réponse JSON
  * (200), ou à `[statut, corps]`. */
-function fakeServer(routes: Record<string, unknown>): string[] {
+function fakeServer(routes: Record<string, unknown>, bodies: unknown[] = []): string[] {
   const calls: string[] = [];
-  vi.stubGlobal("fetch", async (url: string) => {
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     calls.push(url);
+    if (typeof init?.body === "string") bodies.push(JSON.parse(init.body));
     const route = Object.keys(routes).find((r) => url.endsWith(r));
     const [status, body] = !route ? [404, { code: "not_found", message: url }] : Array.isArray(routes[route]) ? (routes[route] as [number, unknown]) : [200, routes[route]];
     return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -229,7 +230,13 @@ describe("accès d'urgence", () => {
     };
     const k = new Uint8Array(32).fill(7);
     const ev = (id: string, wrapped: Uint8Array) => ({ id, kind: "shared", name_enc: toBase64(c.sealVaultName(k, id, "Famille")), wrapped_vault_key: toBase64(wrapped), revision: 3, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" });
-    const item = { id: "i-1", vault_id: "v-fam", item_type: "note", revision: 3, deleted: false, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", ciphertext: toBase64(c.sealItem(k, "v-fam", "i-1", "note", new TextEncoder().encode(JSON.stringify({ kind: "note", note: { id: "i-1", name: "Codes", groupId: null, tags: [], notes: "1234" } })))) };
+    const note = (id: string, key: Uint8Array, extra: object = {}) => ({ id, vault_id: "v-fam", item_type: "note", revision: 3, deleted: false, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", ciphertext: toBase64(c.sealItem(key, "v-fam", id, "note", new TextEncoder().encode(JSON.stringify({ kind: "note", note: { id, name: "Codes", groupId: null, tags: [], notes: "1234" } })))), ...extra });
+    const item = note("i-1", k);
+    // Deux éléments à lecture restreinte : la clé du premier enveloppée par
+    // Alice pour l'urgence, celle du second par quelqu'un d'autre.
+    const ik = new Uint8Array(32).fill(9);
+    const restricted = note("i-2", ik, { restricted: true, item_key: toBase64(c.wrapEmergencyItemKey(alice, bob.publicKey, "v-fam", "i-2", ik)) });
+    const forged = note("i-3", ik, { restricted: true, item_key: toBase64(c.wrapEmergencyItemKey(mallory, bob.publicKey, "v-fam", "i-3", ik)) });
     const calls = fakeServer({
       "/sync": { user, vaults: [], invitations: [], server_time: "2026-01-01T00:00:00Z" },
       "/emergency": { granted_by_me: [], granted_to_me: [grant] },
@@ -239,7 +246,7 @@ describe("accès d'urgence", () => {
         // Le serveur glisse un vault à lui sous le nom d'Alice.
         ev("v-forged", c.wrapEmergencyKey(mallory, bob.publicKey, "v-forged", k)),
       ]],
-      "/emergency/g-1/vaults/v-fam/items": { items: [item], revision: 3 },
+      "/emergency/g-1/vaults/v-fam/items": { items: [item, restricted, forged], revision: 3 },
     });
     const state: SessionState = { user, account: { userKey: new Uint8Array(32), keypair: bob }, fingerprint: c.fingerprint(bob.publicKey), vaults: [], invitations: [], emergency: null, emergencyVaults: [], rollbacks: [] };
 
@@ -257,7 +264,39 @@ describe("accès d'urgence", () => {
     expect(state.vaults).toEqual([]);
     const { items } = await loadItems(state.emergencyVaults[0]);
     expect(items[0]).toMatchObject({ ok: true, payload: { kind: "note", note: { notes: "1234" } } });
+    expect(items[1]).toMatchObject({ ok: true, restricted: true, payload: { note: { notes: "1234" } } });
+    expect(items[2]).toMatchObject({ ok: false, restricted: true });
     expect(calls.at(-1)).toMatch(/\/emergency\/g-1\/vaults\/v-fam\/items$/);
+  });
+
+  it("le donneur ré-enveloppe pour ses contacts épinglés les clés d'éléments restreints qui leur manquent", async () => {
+    const alice = c.generateKeyPair();
+    const bob = c.generateKeyPair();
+    const carol = c.generateKeyPair();
+    const user = { id: "u-alice", email: "alice@example.com", public_key: toBase64(alice.publicKey), created_at: "2026-01-01T00:00:00Z" };
+    const party = (id: string, email: string, pk: Uint8Array) => ({ id, email, public_key: toBase64(pk), fingerprint: c.fingerprint(pk) });
+    const grant = (id: string, grantee: ReturnType<typeof party>) => ({ id, grantor: party("u-alice", "alice@example.com", alice.publicKey), grantee, wait_days: 7, status: "accepted", requested_at: null, access_at: null, vaults: [{ vault_id: "v-infra", has_key: true }], created_at: "2026-01-01T00:00:00Z" });
+    const ik = new Uint8Array(32).fill(4);
+    const own = toBase64(c.wrapItemKey(alice, alice.publicKey, "v-infra", "i-1", ik));
+    const bodies: unknown[] = [];
+    const calls = fakeServer({
+      "/sync": { user, vaults: [], invitations: [], server_time: "2026-01-01T00:00:00Z" },
+      "/emergency": { granted_by_me: [grant("g-bob", party("u-bob", "bob@example.com", bob.publicKey)), grant("g-carol", party("u-carol", "carol@example.com", carol.publicKey))], granted_to_me: [] },
+      "/emergency/item-keys/missing": [200, [
+        { grant_id: "g-bob", vault_id: "v-infra", item_id: "i-1", own_key: own },
+        // Carol n'est pas épinglée ici : rien pour elle.
+        { grant_id: "g-carol", vault_id: "v-infra", item_id: "i-1", own_key: own },
+      ]],
+      "/emergency/item-keys": [204, null],
+    }, bodies);
+    const state: SessionState = { user, account: { userKey: new Uint8Array(32), keypair: alice }, fingerprint: c.fingerprint(alice.publicKey), vaults: [], invitations: [], emergency: null, emergencyVaults: [], rollbacks: [] };
+    pinFingerprint("bob@example.com", c.fingerprint(bob.publicKey));
+    await refresh(state);
+    expect(calls.some((u) => u.endsWith("/emergency/item-keys"))).toBe(true);
+    const sent = (bodies.at(-1) as { keys: { grant_id: string; vault_id: string; item_id: string; wrapped_key: string }[] }).keys;
+    expect(sent.map((k) => k.grant_id)).toEqual(["g-bob"]);
+    const opened = c.unwrapEmergencyItemKey({ userKey: new Uint8Array(32), keypair: bob }, "v-infra", "i-1", fromBase64(sent[0].wrapped_key));
+    expect(opened.key).toEqual(ik);
   });
 });
 

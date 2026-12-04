@@ -36,7 +36,7 @@ export interface VaultView {
   travelSafe?: boolean;
   /** Vault remis par un accès d'urgence (lecture seule) : la désignation, et
    * qui l'a confié. Absent pour un vault dont on est membre. */
-  emergency?: { grantId: string; grantor: string };
+  emergency?: { grantId: string; grantor: string; grantorFingerprint: string };
   /** Le compte qui ouvre les clés des éléments à lecture restreinte
    * (`docs/DROITS.md`) ; jamais gardé à plat (`persist.ts` le repose). */
   account?: UnlockedAccount;
@@ -508,7 +508,7 @@ async function refreshEmergency(state: SessionState): Promise<string[]> {
         } catch {
           name = v.kind === "personal" ? t("Personnel") : t("(nom illisible)");
         }
-        vaults.push({ id: v.id, kind: v.kind, role: "reader", name, key, keyFrom: { kind: "member", fingerprint: g.grantor.fingerprint }, revision: v.revision, updatedAt: v.updated_at, emergency: { grantId: g.id, grantor: g.grantor.email } });
+        vaults.push({ id: v.id, kind: v.kind, role: "reader", name, key, keyFrom: { kind: "member", fingerprint: g.grantor.fingerprint }, revision: v.revision, updatedAt: v.updated_at, emergency: { grantId: g.id, grantor: g.grantor.email, grantorFingerprint: g.grantor.fingerprint }, account: state.account });
       } catch (e) {
         warnings.push(`Accès d'urgence de ${g.grantor.email} : vault ${v.id} illisible (${e instanceof Error ? e.message : e}).`);
       }
@@ -517,6 +517,7 @@ async function refreshEmergency(state: SessionState): Promise<string[]> {
   for (const v of state.emergencyVaults) v.key.fill(0);
   state.emergency = overview;
   state.emergencyVaults = vaults;
+  if (overview.granted_by_me.length) await repairEmergencyItemKeys(state).catch(() => undefined);
   return warnings;
 }
 
@@ -636,6 +637,17 @@ export function payloadEntity(p: Payload): Record<string, unknown> & { id: strin
   }
 }
 
+/** La clé d'un élément restreint d'un vault remis par un accès d'urgence :
+ * enveloppée par qui nous a désigné, et par personne d'autre. */
+function emergencyItemKey(vault: VaultView, account: UnlockedAccount, grantorFingerprint: string, itemId: string, wrapped: string): Uint8Array | null {
+  const { key, sender } = c.unwrapEmergencyItemKey(account, vault.id, itemId, unb64(wrapped));
+  if (!sender || fingerprintOf(sender) !== grantorFingerprint) {
+    key.fill(0);
+    return null;
+  }
+  return key;
+}
+
 /** `cachedKey` : une version précédente, qui s'ouvre avec la clé déjà
  * connue de l'élément ; la liste, elle, suit ce que dit le serveur (sans
  * enveloppe, on n'est plus lecteur). */
@@ -648,7 +660,7 @@ export function decodeItem(vault: VaultView, item: Item, cachedKey = false): Dec
     let own: Uint8Array | null = cachedKey ? itemKeys.get(slot) ?? null : null;
     if (item.item_key && vault.account) {
       try {
-        own = c.unwrapItemKey(vault.account, vault.id, item.id, unb64(item.item_key)).key;
+        own = vault.emergency ? emergencyItemKey(vault, vault.account, vault.emergency.grantorFingerprint, item.id, item.item_key) : c.unwrapItemKey(vault.account, vault.id, item.id, unb64(item.item_key)).key;
       } catch {
         own = null;
       }
@@ -1204,6 +1216,31 @@ export function emergencyEnvelopes(state: SessionState, grantee: { email: string
     if (v.role !== "owner") throw new Error(t("« {0} » : seuls les vaults dont vous êtes propriétaire se confient.", v.name));
     return { vault_id: id, wrapped_vault_key: b64(c.wrapEmergencyKey(state.account.keypair, pk, id, v.key)) };
   });
+}
+
+/** Les clés des éléments restreints des vaults qu'on confie, que nos
+ * contacts d'urgence n'ont pas encore (élément restreint après la
+ * désignation, clé renouvelée) : on ouvre la nôtre et on la ré-enveloppe
+ * pour chaque contact dont l'empreinte est épinglée ici. Rend combien
+ * restent à poser. */
+export async function repairEmergencyItemKeys(state: SessionState): Promise<number> {
+  const missing = await api.missingEmergencyItemKeys();
+  const keys: { grant_id: string; vault_id: string; item_id: string; wrapped_key: string }[] = [];
+  for (const m of missing) {
+    const g = state.emergency?.granted_by_me.find((x) => x.id === m.grant_id);
+    if (!g || fingerprintTrust(g.grantee.email, g.grantee.fingerprint).kind !== "pinned") continue;
+    let own: Uint8Array;
+    try {
+      own = c.unwrapItemKey(state.account, m.vault_id, m.item_id, unb64(m.own_key)).key;
+    } catch {
+      continue;
+    }
+    const pk = publicKeyOf(g.grantee.email, g.grantee.public_key, g.grantee.fingerprint);
+    keys.push({ grant_id: m.grant_id, vault_id: m.vault_id, item_id: m.item_id, wrapped_key: b64(c.wrapEmergencyItemKey(state.account.keypair, pk, m.vault_id, m.item_id, own)) });
+    own.fill(0);
+  }
+  if (keys.length) await api.addEmergencyItemKeys(keys);
+  return missing.length - keys.length;
 }
 
 /** Les désignations dont une enveloppe est à renouveler (clé du vault

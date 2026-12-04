@@ -1237,6 +1237,33 @@ pub struct MissingItemKey {
     pub user_id: Uuid,
 }
 
+/// Une clé d'élément restreint que le contact d'urgence d'un donneur
+/// attend encore (`GET /emergency/item-keys/missing`) : le client du donneur
+/// ouvre sa propre enveloppe (`own_key`, celle de `wrap_item_key`) et la
+/// ré-enveloppe pour le contact (`wrap_emergency_item_key`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissingEmergencyItemKey {
+    pub grant_id: Uuid,
+    pub vault_id: Uuid,
+    pub item_id: Uuid,
+    #[serde(with = "b64")]
+    pub own_key: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmergencyItemKey {
+    pub grant_id: Uuid,
+    pub vault_id: Uuid,
+    pub item_id: Uuid,
+    #[serde(with = "b64")]
+    pub wrapped_key: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AddEmergencyItemKeysRequest {
+    pub keys: Vec<EmergencyItemKey>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PutItemRequest {
     pub item_type: String,

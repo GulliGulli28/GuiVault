@@ -367,6 +367,8 @@ function httpTransport(conn: Connection) {
     emergencyAction: (id: string, action: "accept" | "request" | "approve" | "reject") => authed<EmergencyGrant>("POST", `/emergency/${id}/${action}`),
     emergencyVaults: (id: string) => authed<EmergencyVault[]>("GET", `/emergency/${id}/vaults`),
     emergencyItems: (id: string, vault: string) => authed<ItemsPage>("GET", `/emergency/${id}/vaults/${vault}/items`),
+    missingEmergencyItemKeys: () => authed<{ grant_id: string; vault_id: string; item_id: string; own_key: string }[]>("GET", "/emergency/item-keys/missing"),
+    addEmergencyItemKeys: (keys: { grant_id: string; vault_id: string; item_id: string; wrapped_key: string }[]) => authed<void>("POST", "/emergency/item-keys", { keys }),
   };
 }
 

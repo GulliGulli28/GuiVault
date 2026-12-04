@@ -893,7 +893,9 @@ function VaultBody({ ctx, vault, itemId, create }: { ctx: PageContext; vault: Va
                     </>
                   ) : (
                     current.restricted
-                      ? <p className="callout">{t("Élément à lecture restreinte : réservé à certains membres de ce vault. Un admin peut vous l'ouvrir (Droits…).")}</p>
+                      ? <p className="callout">{emergency
+                          ? t("Élément à lecture restreinte : sa clé ne vous a pas encore été confiée. Elle le sera à la prochaine connexion de {0}.", emergency.grantor)
+                          : t("Élément à lecture restreinte : réservé à certains membres de ce vault. Un admin peut vous l'ouvrir (Droits…).")}</p>
                       : <p className="callout callout-danger">{t("Impossible de déchiffrer cet élément :")} {current.error}{t(". Il a peut-être été chiffré avec une clé de vault antérieure, ou altéré.")}</p>
                   )}
                 </div>

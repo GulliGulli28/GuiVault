@@ -70,6 +70,7 @@ pub const TABLES: &[&str] = &[
     "send_downloads",
     "emergency_grants",
     "emergency_vault_keys",
+    "emergency_item_keys",
     "registration_invites",
     "audit_log",
     "backup_runs",

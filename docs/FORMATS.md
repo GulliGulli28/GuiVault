@@ -94,6 +94,7 @@ groupe    = seal(vault_key, nom UTF-8, "guivault/v1/item\0" ‖ vault_id ‖ "\0
 restreint = seal(item_key, JSON, "guivault/v1/item\0" ‖ vault_id ‖ "\0" ‖ item_id ‖ "\0" ‖ item_type)
 item_key  = 0x02 ‖ sender_pk(32) ‖ seal(k, item_key, "guivault/v2/item-key\0" ‖ vault_id ‖ "\0" ‖ item_id)
             k = HKDF-SHA256(X25519(sender, destinataire), "guivault/v2/item-key" ‖ sender_pk ‖ recipient_pk)
+urgence   = le même, contexte "guivault/v2/emergency-item-key" (HKDF et AAD)
 ```
 
 Le JSON d'un item : `{ "kind": <item_type>, <entité>: { "id": <item_id>, … } }`,
@@ -221,7 +222,9 @@ Pour relire le coffre d'un compte :
 5. `attachment_chunks` : `vault_id`, `attachment_id`, `idx`, `ciphertext`.
 
 Les vaults reçus par un accès d'urgence sont dans `emergency_vault_keys`
-(format 2, contexte d'urgence) ; `gv recover` ne les relit pas.
+(format 2, contexte d'urgence), les clés de leurs éléments restreints dans
+`emergency_item_keys` (`grant_id`, `vault_id`, `item_id`, `wrapped_key`) ;
+`gv recover` ne les relit pas.
 
 ## Exports
 

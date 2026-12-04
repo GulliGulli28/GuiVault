@@ -224,6 +224,13 @@ pub async fn put(
         .bind(item_id)
         .execute(&mut *tx)
         .await?;
+    // La clé a changé : les enveloppes d'urgence de l'ancienne ne servent
+    // plus ; le client du propriétaire les refait (`emergency::missing_item_keys`).
+    sqlx::query("DELETE FROM emergency_item_keys WHERE vault_id = $1 AND item_id = $2")
+        .bind(vault_id)
+        .bind(item_id)
+        .execute(&mut *tx)
+        .await?;
     for r in &req.readers {
         sqlx::query("INSERT INTO item_readers (vault_id, item_id, user_id, group_id) VALUES ($1, $2, $3, $4)")
             .bind(vault_id)

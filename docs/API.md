@@ -346,14 +346,16 @@ grantor, grantee, wait_days, status, requested_at, access_at, vaults:
 |---|---|---|
 | `GET /emergency` | tous | `{ granted_by_me, granted_to_me }` |
 | `POST /emergency` | donneur | `{ grantee_id, wait_days, vaults: [{ vault_id, wrapped_vault_key }] }` → `201` ; 1 à 90 jours (`invalid_wait`), au moins un vault (`no_vaults`), tous possédés (`403`), un seul par contact (`409 already_designated`) |
-| `PATCH /emergency/{id}` | donneur | `{ wait_days?, vaults? }` — `vaults` remplace l'ensemble (c'est aussi ainsi qu'on renouvelle une enveloppe marquée `has_key: false`) |
+| `PATCH /emergency/{id}` | donneur | `{ wait_days?, vaults? }` — `vaults` remplace l'ensemble (c'est aussi ainsi qu'on renouvelle une enveloppe marquée `has_key: false`) ; un vault qui reste garde les clés de ses éléments restreints |
 | `DELETE /emergency/{id}` | l'un ou l'autre | retirer le contact, ou renoncer |
 | `POST /emergency/{id}/accept` | contact | `invited` → `accepted` |
 | `POST /emergency/{id}/request` | contact | `accepted` → `requested` (`access_at` = maintenant + délai) |
 | `POST /emergency/{id}/approve` | donneur | accorde sans attendre |
 | `POST /emergency/{id}/reject` | l'un ou l'autre | le donneur refuse une demande ou reprend la main sur un accès accordé ; le contact retire sa demande — retour à `accepted` |
 | `GET /emergency/{id}/vaults` | contact, `granted` | `[EmergencyVault { id, kind, name_enc, wrapped_vault_key, revision, … }]` : les vaults confiés dont le donneur est encore propriétaire et dont l'enveloppe est à jour ; sinon `403 emergency_not_granted`. La première lecture de chaque vault après la demande laisse `emergency.access` dans son journal |
-| `GET /emergency/{id}/vaults/{vault_id}/items` | contact, `granted` | `{ items, revision }` (vivants), lecture seule |
+| `GET /emergency/{id}/vaults/{vault_id}/items` | contact, `granted` | `{ items, revision }` (vivants), lecture seule ; un élément restreint a `item_key` = son enveloppe d'urgence (`wrap_emergency_item_key`) si le donneur l'a posée |
+| `GET /emergency/item-keys/missing` | donneur | `[{ grant_id, vault_id, item_id, own_key }]` : les éléments restreints des vaults confiés (et encore possédés) dont un contact n'a pas l'enveloppe ; `own_key` est celle du donneur, qu'il ouvre pour la refaire |
+| `POST /emergency/item-keys` | donneur | `{ keys: [{ grant_id, vault_id, item_id, wrapped_key }] }` : seulement celles qui manquent (`400 unexpected_key`). Audit `emergency.item_keys`. Une clé d'élément renouvelée (`PUT …/readers`) efface ses enveloppes d'urgence ; un vault retiré de la désignation aussi |
 
 ### Chiffrement d'un item (côté client)
 

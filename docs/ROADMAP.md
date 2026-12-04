@@ -259,8 +259,9 @@ paramètres ou formats anciens.
   groupes du vault, droits d'écriture par membre ou groupe (appliqués par
   le serveur), lecture restreinte (une clé par élément, enveloppée pour
   ses seuls lecteurs). Admins et propriétaire gardent tout.
-- [ ] **Lecture restreinte et accès d'urgence** : envelopper aussi les
-  clés d'élément pour les contacts d'urgence du propriétaire.
+- [x] **Lecture restreinte et accès d'urgence** : le client du
+  propriétaire enveloppe les clés d'élément pour ses contacts d'urgence
+  (`emergency_item_keys`, contexte `guivault/v2/emergency-item-key`).
 - [ ] **Comptes dans Guiterm** : passer `guivault-items` à une révision
   qui connaît `account` (sinon un avertissement par compte à chaque
   synchro), conserver `accountId` d'un hôte qu'il réécrit, proposer le
