@@ -36,7 +36,7 @@ export function TagPage({ ctx, tag }: { ctx: PageContext; tag: string }) {
   const shown = groups.map((g) => ({ ...g, entities: g.entities.filter((e) => matchesQuery(e, q)) })).filter((g) => g.entities.length);
 
   return (
-    <Page title={<span><span className="text-[var(--c-text-muted)]">#</span>{tag}</span>} sub={loading && !total ? t("Lecture des vaults…") : plural(total, "{0} élément", "{0} éléments")}>
+    <Page mobileBack={{ label: t("Accueil"), route: { page: "home" } }} title={<span><span className="text-[var(--c-text-muted)]">#</span>{tag}</span>} sub={loading && !total ? t("Lecture des vaults…") : plural(total, "{0} élément", "{0} éléments")}>
       {total > 6 && (
         <label className="relative block max-w-md">
           <IconSearch size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--c-text-muted)]" />

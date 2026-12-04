@@ -32,7 +32,7 @@ function vaultTab(ctx: PageContext): Route | null {
 /** L'onglet d'une page : ce que la barre du bas allume. */
 function tabOf(route: Route): string {
   switch (route.page) {
-    case "home": return "home";
+    case "home": case "tag": return "home";
     case "vault": case "vault-settings": case "vault-tools": case "vault-trash": case "invitations": return "vaults";
     case "totp": return "codes";
     case "health": return "health";

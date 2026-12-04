@@ -20,6 +20,7 @@ import { NARROW, useMediaQuery } from "../hooks/useMediaQuery";
 import { copyText, Dropdown, formatAgo } from "./ui";
 import { Guarded, useReprompt } from "./Reprompt";
 import { GettingStarted } from "./GettingStarted";
+import { tagCounts } from "../lib/tags";
 import { t, locale, plural } from "../lib/i18n";
 
 /** Un élément tel que l'accueil le montre : son entité (nom, ligne
@@ -70,6 +71,8 @@ export function HomePage({ ctx }: { ctx: PageContext }) {
   }, [entries, recent]);
   const codes = useMemo(() => entries.filter((e) => e.item.payload.kind === "login" && e.item.payload.login.totp).slice(0, 5), [entries]);
   const health = useMemo(() => healthSummary(items), [items]);
+  // Mobile : pas de barre latérale, les étiquettes sont ici.
+  const tags = useMemo(() => tagCounts(items.map((i) => i.item.payload)), [items]);
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
   const target = session.vaults.find((v) => v.kind === "personal" && canWrite(v.role)) ?? session.vaults.find((v) => canWrite(v.role));
   const open = (e: HomeEntry) => navigate({ page: "vault", id: e.vault.id, item: e.item.id });
@@ -116,6 +119,19 @@ export function HomePage({ ctx }: { ctx: PageContext }) {
               </div>
             )}
           </section>
+          {tags.length > 0 && (
+            <nav className="flex flex-col gap-2.5" aria-labelledby="m-tags">
+              <h2 id="m-tags" className="text-[17px] font-semibold">{t("Étiquettes")}</h2>
+              <div className="m-chips">
+                {tags.map((c) => (
+                  <a key={c.tag} href={routeHash({ page: "tag", tag: c.tag })} className="m-chip hover:no-underline">
+                    <span aria-hidden="true" className="text-[var(--c-text-muted)]">#</span>{c.tag}
+                    <span className="tabular-nums text-[12.5px] text-[var(--c-text-muted)]">{c.count}</span>
+                  </a>
+                ))}
+              </div>
+            </nav>
+          )}
           {codes.length > 0 && (
             <section className="m-card px-4 py-1.5" aria-labelledby="m-otp">
               <div className="flex min-h-[48px] items-center gap-2.5">
