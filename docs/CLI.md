@@ -25,7 +25,7 @@ printf %s "$NOUVEAU" | gv set gv://Personnel/GitHub/password
 | `gv status`, `gv sync [--accept]` | compte, session, fraîcheur du cache ; relire le serveur maintenant (`--accept` : voir « Manifestes ») |
 | `gv list [--vault V] [--type T] [--json]` | les éléments (vault, type, nom, id) |
 | `gv get <réf \| élément> [champ] [--vault V] [-n]` | un secret sur la sortie (`-n` : sans retour à la ligne) |
-| `gv set <réf \| élément> [champ] [--vault V]` | écrit un champ d'un élément existant — voir « Écrire » ; la valeur sur l'entrée standard, sinon demandée deux fois sans écho (`--value V` existe, avec un avertissement) |
+| `gv set <réf \| élément> [champ] [--vault V]` | écrit un champ d'un élément existant — voir « Écrire » ; la valeur sur l'entrée standard, sinon demandée deux fois sans écho (`--value V` existe, avec un avertissement) ; `--generate [--length N] [--no-symbols]` : un mot de passe tiré au hasard |
 | `gv run [--env-file F]… -- cmd…` | lance `cmd` avec les variables dont la valeur est une référence `gv://` remplacées par le secret |
 | `gv attachment list <réf \| élément> [--vault V]` | les pièces jointes d'un élément (nom, taille, id) |
 | `gv attachment get <réf \| élément> [pièce jointe] [--vault V] [-o fichier \| -]` | la télécharge et la déchiffre : par défaut un fichier à son nom dans le dossier courant (`0600`, jamais par-dessus un existant), `-o -` sur la sortie ; `gv://vault/élément/pièce jointe` marche aussi |
@@ -67,7 +67,14 @@ le champ tel quel : y mettre une référence la garde.
 printf %s "$NOUVEAU" | gv set gv://Personnel/GitHub/password   # pas de retour à la ligne en trop
 gv set gv://Équipe%20infra/Base%20prod/password                  # demandé deux fois, sans écho
 openssl rand -base64 32 | gv set gv://Stripe                     # un retour à la ligne final est retiré
+gv set gv://Personnel/GitHub --generate                          # 20 caractères, jamais affiché
+gv set Wi-Fi password --generate --length 32 --no-symbols
 ```
+
+`--generate` tire la valeur comme le générateur de l'interface web
+(minuscules, majuscules, chiffres et symboles, au moins un de chaque, de
+4 à 128 caractères, 20 par défaut ; `--no-symbols` pour un site qui les
+refuse). Elle n'est écrite que dans l'élément : `gv get` la relit.
 
 L'écriture part de ce que sert le serveur à l'instant, pas du cache, et se
 fait comme dans l'interface web :

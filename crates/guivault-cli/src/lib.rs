@@ -776,6 +776,53 @@ fn write_item(
     }
 }
 
+// ─── Générer (`gv set --generate`) ──────────────────────────────────────────
+
+/// Longueur par défaut, comme le générateur de l'interface web
+/// (`DEFAULT_PASSWORD` dans `web/src/lib/generator.ts`).
+pub const GENERATED_LENGTH: usize = 20;
+
+const LOWER: &str = "abcdefghijklmnopqrstuvwxyz";
+const UPPER: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const DIGITS: &str = "0123456789";
+const SYMBOLS: &str = "!@#$%^&*()-_=+[]{};:,.<>?/~";
+
+/// Un entier uniforme dans `[0, n)`, depuis le CSPRNG de l'OS, sans biais
+/// de modulo (rejet).
+fn random_below(n: usize) -> usize {
+    let n = n as u64;
+    assert!(n > 0 && n <= 1 << 32);
+    let limit = (1u64 << 32) - ((1u64 << 32) % n);
+    loop {
+        let b = gc::random_bytes(4);
+        let x = u64::from(u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        if x < limit {
+            return (x % n) as usize;
+        }
+    }
+}
+
+/// Un mot de passe comme celui du générateur web : minuscules, majuscules,
+/// chiffres (et symboles), au moins un de chaque classe, le reste dans leur
+/// union, puis mélangé. Longueur bornée à 4…128.
+pub fn generate_password(length: usize, symbols: bool) -> String {
+    let mut classes = vec![LOWER, UPPER, DIGITS];
+    if symbols {
+        classes.push(SYMBOLS);
+    }
+    let length = length.clamp(4, 128);
+    let pick = |alphabet: &str| alphabet.as_bytes()[random_below(alphabet.len())] as char;
+    let all: String = classes.concat();
+    let mut out: Vec<char> = classes.iter().map(|c| pick(c)).collect();
+    while out.len() < length {
+        out.push(pick(&all));
+    }
+    for i in (1..out.len()).rev() {
+        out.swap(i, random_below(i + 1));
+    }
+    out.into_iter().collect()
+}
+
 // ─── AWS et Git ─────────────────────────────────────────────────────────────
 
 /// La sortie attendue d'un `credential_process` AWS pour un accès du coffre
@@ -861,6 +908,21 @@ pub fn git_credential(opened: &Opened, input: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_passwords_have_every_class() {
+        for _ in 0..50 {
+            let p = generate_password(GENERATED_LENGTH, true);
+            assert_eq!(p.chars().count(), GENERATED_LENGTH);
+            for class in [LOWER, UPPER, DIGITS, SYMBOLS] {
+                assert!(p.chars().any(|c| class.contains(c)), "{p} sans {class}");
+            }
+            let p = generate_password(8, false);
+            assert!(p.chars().all(|c| c.is_ascii_alphanumeric()), "{p}");
+        }
+        assert_eq!(generate_password(1, true).len(), 4);
+        assert_eq!(generate_password(1000, true).len(), 128);
+    }
 
     #[test]
     fn refs_parse_with_and_without_vault_and_field() {

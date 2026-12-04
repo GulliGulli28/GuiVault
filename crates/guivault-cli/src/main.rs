@@ -22,7 +22,9 @@ const HELP: &str = "gv — le coffre GuiVault en ligne de commande
                                              un secret sur la sortie (-n : sans retour à la ligne)
   gv set <réf|élément> [champ] [--vault V]   écrire un champ d'un élément existant : la valeur sur
                                              l'entrée standard (printf %s … | gv set …), sinon
-                                             demandée sans écho ; --value V existe, mais se voit
+                                             demandée sans écho ; --value V existe, mais se voit ;
+                                             --generate [--length N] [--no-symbols] : un mot de
+                                             passe tiré au hasard (20 caractères), jamais affiché
   gv run [--env-file F]… -- <commande…>      la commande, avec les variables gv:// remplacées
   gv attachment list <réf|élément> [--vault V]
                                              les pièces jointes d'un élément
@@ -367,7 +369,11 @@ fn run() -> Result<ExitCode> {
             }
         }
         "set" => {
-            let a = parse(args, &["--vault", "--value"], &[])?;
+            let a = parse(
+                args,
+                &["--vault", "--value", "--length"],
+                &["--generate", "--no-symbols"],
+            )?;
             let r = match a.rest.as_slice() {
                 [one] if one.starts_with("gv://") => guivault_cli::parse_ref(one)?,
                 [item] => SecretRef {
@@ -383,7 +389,25 @@ fn run() -> Result<ExitCode> {
                 _ => bail!("gv set <gv://vault/élément/champ | élément [champ]> (la valeur sur l'entrée standard)"),
             };
             let tty = std::io::stderr().is_terminal();
-            let value = read_value(&a, tty)?;
+            let generate = a.flag("--generate");
+            if !generate && (a.opt("--length").is_some() || a.flag("--no-symbols")) {
+                bail!("--length et --no-symbols vont avec --generate");
+            }
+            let value = if generate {
+                if a.opt("--value").is_some() {
+                    bail!("--generate ou --value, pas les deux");
+                }
+                let length = match a.opt("--length") {
+                    Some(n) => n.parse().map_err(|_| anyhow!("--length : un nombre de 4 à 128"))?,
+                    None => guivault_cli::GENERATED_LENGTH,
+                };
+                if !(4..=128).contains(&length) {
+                    bail!("--length : un nombre de 4 à 128");
+                }
+                guivault_cli::generate_password(length, !a.flag("--no-symbols"))
+            } else {
+                read_value(&a, tty)?
+            };
             let (mut account, unlocked) = guivault_cli::unlocked(
                 &home,
                 session_env().as_deref(),
@@ -400,7 +424,15 @@ fn run() -> Result<ExitCode> {
             for w in &out.warnings {
                 eprintln!("gv : {w}");
             }
-            if out.changed {
+            if out.changed && generate {
+                eprintln!(
+                    "« {} » ({}) : {} modifié, tiré au hasard ({} caractères) — gv get pour le lire.",
+                    out.item,
+                    out.vault,
+                    out.field,
+                    value.chars().count()
+                );
+            } else if out.changed {
                 eprintln!("« {} » ({}) : {} modifié.", out.item, out.vault, out.field);
             } else {
                 eprintln!(

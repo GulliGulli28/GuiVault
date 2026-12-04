@@ -1270,6 +1270,19 @@ fn gv_writes_a_field() {
     assert!(!ok && err.contains("terminal"), "{err}");
     let (ok, _, err) = gv(&["set", "gv://Personnel/Stripe/key-id"], "");
     assert!(!ok && err.contains("vide"), "{err}");
+    // Générée : tirée au hasard, jamais affichée, relue par `gv get`.
+    let (ok, out, err) = gv(&["set", "Stripe", "--generate", "--length", "32", "--no-symbols"], "");
+    assert!(ok && err.contains("32 caractères") && out.is_empty(), "{err}");
+    let secret = gv(&["get", "Stripe", "-n"], "").1;
+    assert!(
+        secret.len() == 32 && secret.chars().all(|c| c.is_ascii_alphanumeric()),
+        "{secret}"
+    );
+    assert!(!err.contains(&secret));
+    let (ok, _, err) = gv(&["set", "Stripe", "--generate", "--value", "x"], "");
+    assert!(!ok && err.contains("pas les deux"), "{err}");
+    let (ok, _, err) = gv(&["set", "Stripe", "--length", "12"], "x");
+    assert!(!ok && err.contains("--generate"), "{err}");
 
     // Un vault en écart (une ancienne version rejouée) : rien n'y est écrit.
     server.sql(
