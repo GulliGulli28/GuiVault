@@ -186,10 +186,11 @@ paramètres ou formats anciens.
   une passkey propre à l'extension (PRF, identifiant de site = l'extension)
   ou un PIN dont la clé mêle une part gardée par le serveur, effacée au
   5ᵉ mauvais essai ; la passkey se demande dans une fenêtre détachée.
-  Essayé sous Windows avec une YubiKey. Reste : un téléphone (refusé : le
-  site de la passkey n'est pas un domaine), Windows Hello, Firefox ;
-  signer avec la clé de sécurité à la connexion depuis l'extension (page
-  du serveur en relais, qui servirait aussi au téléphone).
+  Essayé sous Windows avec une YubiKey. La page relais du serveur signe la
+  clé de sécurité à la connexion et lit la passkey d'un téléphone
+  (« Téléphone », une passkey du compte). Reste : l'essai avec un vrai
+  téléphone, Windows Hello, Firefox ; se connecter sans mot de passe depuis
+  l'extension.
 - [ ] Alias d'e-mail dans le générateur (SimpleLogin / addy.io), comme
   Proton Pass — moins prioritaire.
 

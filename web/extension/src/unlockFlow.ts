@@ -8,6 +8,7 @@ import { unlockAccountWithUserKey } from "../../src/lib/crypto";
 import { api, ApiError } from "../../src/lib/api";
 import { derivePin, extensionPasskeyKey, newPinSalt, newPinShare, openPinText, openUserKey, PASSKEY_CONTEXT, PIN_CONTEXT, PIN_MIN_LENGTH, pinKey, sealPinText, sealUserKey, validPin } from "../../src/lib/unlockKeys";
 import { t } from "../../src/lib/i18n";
+import { relayPrf } from "./relay";
 import { findPasskeyUnlock, loadPin, loadPinSetting, savePasskeyUnlock, savePin, savePinSetting, type LockedSession, type PasskeyUnlock } from "./store";
 
 type Prf = { enabled?: boolean; results?: { first?: BufferSource } };
@@ -71,6 +72,20 @@ export async function enrollPasskey(state: SessionState, serverUrl: string): Pro
   // Certains authentificateurs ne rendent la PRF qu'à l'usage : un second
   // geste, sur cette passkey seulement.
   const prf = prfOutput(created) ?? (await evaluatePrf(created.rawId, salt));
+  return saveEnrollment(state, serverUrl, toBase64(bytes(created.rawId)), salt, prf, false);
+}
+
+/** Inscrit une passkey **du compte** (sur le domaine du serveur : un
+ * téléphone, que le gestionnaire de passkeys n'accepte que pour un vrai
+ * domaine), lue par la page relais du serveur. Même enveloppe, même sel
+ * propre à l'extension : la PRF de connexion du compte n'est pas celle-ci. */
+export async function enrollAccountPasskey(state: SessionState, serverUrl: string): Promise<PasskeyUnlock> {
+  const salt = randomBytes(32);
+  const { credentialId, prf } = await relayPrf(serverUrl, "enroll", salt);
+  return saveEnrollment(state, serverUrl, credentialId, salt, prf, true);
+}
+
+async function saveEnrollment(state: SessionState, serverUrl: string, credentialId: string, salt: Uint8Array, prf: Uint8Array, relay: boolean): Promise<PasskeyUnlock> {
   const key = extensionPasskeyKey(prf);
   prf.fill(0);
   const sealed = sealUserKey(key, state.account.userKey, PASSKEY_CONTEXT, state.user.id);
@@ -78,10 +93,11 @@ export async function enrollPasskey(state: SessionState, serverUrl: string): Pro
   const entry: PasskeyUnlock = {
     serverUrl,
     userId: state.user.id,
-    credentialId: toBase64(bytes(created.rawId)),
+    credentialId,
     salt: toBase64(salt),
     sealed: toBase64(sealed),
     createdAt: new Date().toISOString(),
+    ...(relay ? { relay: true } : {}),
   };
   await savePasskeyUnlock(serverUrl, state.user.id, entry);
   return entry;
@@ -96,7 +112,9 @@ export async function forgetPasskey(serverUrl: string, userId: string) {
 export async function unlockWithPasskey(locked: LockedSession): Promise<SessionState> {
   const entry = await findPasskeyUnlock(locked.serverUrl, locked.user.id);
   if (!entry) throw new Error(t("Aucune passkey pour ce compte dans cette extension."));
-  const prf = await evaluatePrf(buf(fromBase64(entry.credentialId)), fromBase64(entry.salt));
+  const prf = entry.relay
+    ? (await relayPrf(locked.serverUrl, "unlock", fromBase64(entry.salt), entry.credentialId)).prf
+    : await evaluatePrf(buf(fromBase64(entry.credentialId)), fromBase64(entry.salt));
   const key = extensionPasskeyKey(prf);
   prf.fill(0);
   let userKey: Uint8Array;

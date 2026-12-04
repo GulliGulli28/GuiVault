@@ -156,6 +156,17 @@ est installé une fois et vérifiable.
   servi *à ce poste, à ce moment* — pas à tout le monde : un serveur
   malveillant peut servir une autre page à une victime choisie. Contre ça,
   seul un client installé (l'application, Guiterm) protège.
+- L'**extension**, elle, ne charge pas de code du serveur, sauf la **page
+  relais** (`#/relay/…`, `docs/DEVERROUILLAGE.md`, étape 4) qu'elle ouvre
+  pour signer avec la clé de sécurité au second facteur (rien de secret n'y
+  passe : un défi signé) ou pour déverrouiller avec une passkey du compte
+  (« Téléphone ») : là, la page voit la PRF de la passkey, et une page
+  modifiée pourrait, pendant le même geste, lire aussi celle de la
+  connexion. Même limite que l'interface web ; la passkey propre à
+  l'extension (« Cet appareil ou une clé ») n'y passe pas. La réponse ne
+  sort que vers la page elle-même (`postMessage`), où seul le script que
+  l'extension y injecte la lit : un site tiers qui ouvrirait le relais n'en
+  reçoit rien.
 - Pour que *rien d'autre* que le binaire ne puisse injecter du code, la page
   est servie avec une CSP stricte (`script-src 'self'`, pas d'inline, pas
   de domaine tiers, `frame-ancestors 'none'`), sans referrer, et le binaire

@@ -70,7 +70,8 @@ de PRF).
   déverrouillage) ; un **téléphone** (QR code, hybride) échoue sur le
   téléphone (« une erreur s'est produite ») — sans doute parce que le site
   de la passkey est l'id de l'extension, pas un domaine, ce que le
-  gestionnaire de passkeys d'Android refuse. Windows Hello : pas essayé.
+  gestionnaire de passkeys d'Android refuse. D'où le choix « Téléphone »,
+  par le relais du serveur (étape 4). Windows Hello : pas essayé.
 - Firefox : WebAuthn depuis `moz-extension://` non vérifié ; l'option ne
   s'y montre que si `PublicKeyCredential` et la PRF répondent.
 
@@ -113,17 +114,54 @@ routes, l'audit, un scénario `tests/api.rs` ; pas de PIN sans serveur
 - Rouvrir : vérificateur → le serveur rend la part (5 essais, puis il
   l'efface : `pin_locked`) → clé → user key → `resumeWithUserKey`.
 
+## Étape 4 — relais du serveur (fait)
+
+Les pages de l'extension ont leur propre origine (`chrome-extension://…`) :
+elles ne peuvent pas faire de geste WebAuthn au nom du domaine du serveur.
+Deux choses en dépendent : signer avec la **clé de sécurité à la
+connexion** (comptes qui l'exigent, `docs/PASSKEYS.md`), et une passkey de
+**téléphone**, que le gestionnaire de passkeys n'accepte que pour un vrai
+domaine. Comme le « connecteur » de Bitwarden, une page du serveur fait le
+geste à sa place : `#/relay/<demande>` (`web/src/lib/relay.ts`,
+`components/RelayView.tsx`), hors session, comme un lien de partage.
+
+- L'extension ouvre `<serveur>/#/relay/<demande>` dans une petite fenêtre
+  (`extension/src/relay.ts`). La demande (JSON en base64url) dit le but, le
+  défi, le site, les identifiants permis et, pour déverrouiller, le sel de
+  la PRF ; et un `nonce` choisi par l'extension.
+- La page n'agit qu'au clic sur « Continuer » (le domaine du serveur est
+  affiché), puis rend la réponse par `window.postMessage` **vers
+  elle-même** ; l'extension y a injecté (`chrome.scripting`, permission
+  d'hôte déjà là) un script qui attend la réponse à son `nonce`, puis ferme
+  la fenêtre. Fermer la fenêtre ou « Annuler » annule.
+- **Second facteur** : l'extension demande elle-même le défi
+  (`/auth/2fa/webauthn/start`, avec le jeton du second facteur, qui ne
+  quitte pas l'extension), la page signe, l'extension envoie la signature
+  (`/auth/2fa/webauthn`). Depuis le popup de la barre d'outils, la
+  connexion arrêtée au second facteur (`PendingLogin` de `session.ts`, avec
+  la clé étirée du mot de passe) est confiée à la fenêtre détachée
+  (`?action=second-factor`) par `chrome.storage.session` — en mémoire, cinq
+  minutes au plus, retirée dès la lecture — et c'est elle qui ouvre le
+  relais.
+- **Déverrouiller par téléphone** : « Téléphone » à l'ajout d'une passkey
+  (Réglages › Sécurité du popup) prend une **passkey du compte**, ajoutée
+  dans l'interface web (Paramètres › Sécurité › Passkeys). La page lit sa
+  PRF sur un sel propre à l'extension (pas celui de la connexion) ; la
+  suite est celle de l'étape 2 (`PasskeyUnlock.relay`). Le serveur n'en
+  sait rien de plus : la page ne fait aucun appel à l'API.
+- Il faut un serveur à jour (la page relais est dans son interface web) et
+  joignable à l'adresse que connaît l'extension, qui doit être celle de
+  `GUIVAULT_PUBLIC_URL` (le site des passkeys).
+- Ce qu'on accepte : la page est du **code servi par le serveur**, comme
+  l'interface web (`SECURITY.md`). Pour le second facteur elle ne voit rien
+  de secret ; pour « Téléphone » elle voit la PRF. La passkey propre à
+  l'extension (« Cet appareil ou une clé ») ne passe pas par elle.
+
 ## Hors de ce plan
 
-- La passkey d'un **téléphone** (hybride) pour déverrouiller : il faudrait
-  faire le geste sur le domaine du serveur, avec les passkeys du compte
-  (`docs/PASSKEYS.md`), par une page du serveur — le même relais que
-  ci-dessous.
-
-- Signer avec la clé de sécurité **à la connexion** depuis l'extension
-  (comptes qui l'exigent) : l'extension ne peut pas parler au nom du site
-  du serveur. Piste : une page du serveur, ouverte dans un onglet, qui fait
-  l'assertion et la rend à l'extension (le « connecteur » de Bitwarden).
+- Se **connecter** avec une passkey du compte depuis l'extension, sans mot
+  de passe : le relais le permettrait (assertion et PRF de connexion), pas
+  fait.
 - Un PIN ou une passkey dans l'interface web : elle rouvre déjà avec le
   mot de passe ; la passkey du serveur y sert à la connexion.
 
@@ -138,4 +176,10 @@ déconnecter ») a été déroulé dans un vrai Chromium contre un serveur local
 le 4 décembre 2026, ainsi que la fenêtre détachée (ouverte par
 `chrome.windows.create`, refermée une fois le geste fait ; le popup de la
 barre d'outils lui-même ne s'ouvre pas sous Playwright) ; il n'est pas dans le corpus (`npm run test:ext` tourne
-sans serveur).
+sans serveur). Le relais (`web/src/lib/relay.test.ts` pour la demande) a
+été déroulé de même : compte qui exige sa clé, connexion de l'extension
+par le relais, depuis une page puis par la fenêtre détachée, « Téléphone »
+inscrit puis déverrouillage, annulation. Les clés virtuelles de Chromium
+sont propres à chaque fenêtre et une copie perd sa PRF : dans les fenêtres
+du relais, la signature était vraie, la PRF simulée. Reste à l'essayer
+avec un vrai téléphone.

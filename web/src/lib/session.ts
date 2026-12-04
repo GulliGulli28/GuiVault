@@ -2,7 +2,7 @@
  * et les opérations qui combinent l'API et la cryptographie (l'équivalent de
  * `account.rs` + `sharing.rs` + la partie chiffrement de `sync.rs` dans
  * Guiterm). Tout vit en mémoire : recharger la page, c'est se reconnecter. */
-import { signSecondFactor } from "./securityKey";
+import { signSecondFactor, type AssertionSigner } from "./securityKey";
 import { api, ApiError, currentTokens, setTokens, setTransport, supports } from "./api";
 import { fromBase64, toBase64, utf8, uuid, randomBytes } from "./bytes";
 import * as c from "./crypto";
@@ -152,8 +152,23 @@ export type LoginOutcome =
       /** Le compte exige sa clé : le code de l'application est refusé, seul
        * un code de récupération la remplace. */
       keyRequired: boolean;
-      withKey: () => Promise<SessionState>;
+      /** Sans signataire : le navigateur. L'extension passe le relais. */
+      withKey: (signer?: AssertionSigner) => Promise<SessionState>;
+      /** De quoi finir ailleurs (la fenêtre détachée de l'extension) :
+       * contient la clé étirée du mot de passe, à ne garder qu'en mémoire. */
+      pending: () => PendingLogin;
     };
+
+/** Une connexion arrêtée au second facteur (`resumeLogin`). */
+export interface PendingLogin {
+  email: string;
+  kdf: c.KdfParams;
+  kdf_salt: string;
+  totp_token: string;
+  stretched_key: string;
+  webauthn: boolean;
+  key_required: boolean;
+}
 
 export async function login(email: string, password: string): Promise<LoginOutcome> {
   const normalized = email.trim().toLowerCase();
@@ -162,21 +177,37 @@ export async function login(email: string, password: string): Promise<LoginOutco
   const master = await c.deriveMasterKey(password, unb64(pre.kdf_salt), pre.kdf);
   const res = await api.login(normalized, b64(master.authKey), deviceName());
   master.authKey.fill(0);
-  const finish = async (login: LoginResponse) => {
-    setTokens(login);
-    const { user, account } = unlock(login, master.stretchedKey);
-    // La user key s'est ouverte : ces paramètres sont les vrais.
-    pinKdf(normalized, pre.kdf);
-    return openSession(user, account, { kdf: pre.kdf, kdf_salt: pre.kdf_salt, protected_user_key: login.protected_user_key, protected_private_key: login.protected_private_key });
-  };
-  if (res.kind === "ok") return { kind: "ok", session: await finish(res.login) };
-  const token = res.challenge.totp_token;
+  if (res.kind === "ok") return { kind: "ok", session: await finishLogin(normalized, pre.kdf, pre.kdf_salt, master.stretchedKey, res.login) };
+  return resumeLogin({
+    email: normalized,
+    kdf: pre.kdf,
+    kdf_salt: pre.kdf_salt,
+    totp_token: res.challenge.totp_token,
+    stretched_key: b64(master.stretchedKey),
+    webauthn: !!res.challenge.webauthn,
+    key_required: !!res.challenge.security_key_required,
+  });
+}
+
+async function finishLogin(email: string, kdf: c.KdfParams, kdfSalt: string, stretchedKey: Uint8Array, login: LoginResponse): Promise<SessionState> {
+  setTokens(login);
+  const { user, account } = unlock(login, stretchedKey);
+  // La user key s'est ouverte : ces paramètres sont les vrais.
+  pinKdf(email, kdf);
+  return openSession(user, account, { kdf, kdf_salt: kdfSalt, protected_user_key: login.protected_user_key, protected_private_key: login.protected_private_key });
+}
+
+/** Le second facteur d'une connexion commencée (ici, ou dans une autre
+ * page de l'extension). */
+export function resumeLogin(p: PendingLogin): Extract<LoginOutcome, { kind: "totp" }> {
+  const finish = (login: LoginResponse) => finishLogin(p.email, p.kdf, p.kdf_salt, unb64(p.stretched_key), login);
   return {
     kind: "totp",
-    verify: async (code) => finish(await api.totpVerify(token, code.replace(/\s+/g, ""))),
-    webauthn: !!res.challenge.webauthn,
-    keyRequired: !!res.challenge.security_key_required,
-    withKey: async () => finish(await signSecondFactor(token)),
+    verify: async (code) => finish(await api.totpVerify(p.totp_token, code.replace(/\s+/g, ""))),
+    webauthn: p.webauthn,
+    keyRequired: p.key_required,
+    withKey: async (signer) => finish(await signSecondFactor(p.totp_token, signer)),
+    pending: () => p,
   };
 }
 

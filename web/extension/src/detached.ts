@@ -1,17 +1,18 @@
 /** Les gestes de passkey hors du popup de la barre d'outils
  * (`docs/DEVERROUILLAGE.md`) : la fenêtre du système (Windows Hello, Touch
- * ID, le QR code d'un téléphone) prend le focus, et Chrome ferme un popup
+ * ID, le QR code d'un téléphone) ou la page relais du serveur (`relay.ts`)
+ * prend le focus, et Chrome ferme un popup
  * qui le perd — la passkey partirait avec. Comme Bitwarden, on rejoue le
  * geste dans une petite fenêtre de l'extension, qui, elle, reste ouverte.
  * Ouverte comme une page (onglet, tests), l'extension fait le geste sur
  * place. */
 
 /** Ce que la fenêtre détachée vient faire (`popup.html?action=…`). */
-export type DetachedAction = "unlock-passkey" | "enroll-passkey";
+export type DetachedAction = "unlock-passkey" | "enroll-passkey" | "second-factor";
 
 export function detachedAction(): DetachedAction | null {
   const a = new URLSearchParams(location.search).get("action");
-  return a === "unlock-passkey" || a === "enroll-passkey" ? a : null;
+  return a === "unlock-passkey" || a === "enroll-passkey" || a === "second-factor" ? a : null;
 }
 
 /** Sommes-nous le popup de la barre d'outils ? */

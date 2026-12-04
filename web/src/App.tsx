@@ -23,6 +23,7 @@ import { clearSearchCache, SearchPalette } from "./components/SearchPalette";
 import { RollbackBanner } from "./components/RollbackBanner";
 import { EmergencyBanner } from "./components/EmergencySettings";
 import { SendView } from "./components/SendView";
+import { RelayView } from "./components/RelayView";
 import { SendsPage } from "./components/SendsPage";
 import { AdminPage } from "./components/AdminPage";
 import { HealthPage } from "./components/HealthPage";
@@ -322,6 +323,16 @@ export default function App({ Welcome = LoginScreen }: { Welcome?: ComponentType
     return (
       <div className="h-full overflow-y-auto bg-[var(--c-bg)] text-[var(--c-text)]">
         <SendView id={route.id} secret={route.secret} />
+      </div>
+    );
+  }
+
+  // Le relais WebAuthn de l'extension : hors session, comme un lien de
+  // partage.
+  if (route.page === "relay") {
+    return (
+      <div className="h-full overflow-y-auto bg-[var(--c-bg)] text-[var(--c-text)]">
+        <RelayView request={route.request} />
       </div>
     );
   }

@@ -285,6 +285,10 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
     rouvre par `Unlock.tsx` / `unlockFlow.ts` — mot de passe, passkey propre à
     l'extension, PIN adossé au serveur (`docs/DEVERROUILLAGE.md`, clés dans
     `src/lib/unlockKeys.ts`) ; rien de ce qui reste verrouillé n'est une clé.
+    Ce que l'extension ne peut pas signer elle-même (clé de sécurité au
+    second facteur, passkey d'un téléphone) passe par la **page relais** du
+    serveur (`#/relay/…`, `src/lib/relay.ts`, `RelayView`, côté extension
+    `relay.ts`), dans une fenêtre que l'extension ouvre et lit.
     Coffre local : `nativeHost.ts` (canal vers l'hôte natif de l'app,
     `app-tauri/src/native_host.rs`) + `backend.ts` (serveur ou coffre local,
     à appeler partout où la session revient) ; inscription de l'hôte :

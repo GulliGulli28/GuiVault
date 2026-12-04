@@ -99,13 +99,14 @@ la place du code TOTP. YubiKey, Titan, ou celle du système.
   on cesse d'abord de l'exiger, plutôt que de voir l'exigence tomber en
   silence. Désactiver le TOTP emporte l'option avec lui. Sans
   `GUIVAULT_PUBLIC_URL`, le serveur ne sait plus vérifier une clé :
-  l'exigence est ignorée. L'application, l'extension, `gv` et Guiterm ne
-  signent pas avec la clé : leurs sessions ouvertes restent, une nouvelle
-  connexion y passe par un code de récupération. Audit
+  l'exigence est ignorée. L'application, `gv` et Guiterm ne signent pas
+  avec la clé : leurs sessions ouvertes restent, une nouvelle connexion y
+  passe par un code de récupération. L'extension la fait signer par la page
+  relais du serveur ([`DEVERROUILLAGE.md`](DEVERROUILLAGE.md), étape 4). Audit
   `user.security_key_required` / `user.security_key_optional`, e-mail au
   titulaire.
-- Interface web seulement (comme la connexion par passkey) : l'application
-  et l'extension ont leur propre origine et gardent le code.
+- Interface web, et l'extension par la page relais du serveur ; l'application
+  a sa propre origine et garde le code.
 
 Code : migration `0014` (`protected_user_key` facultative, défi
 `second_factor`), migration `0021` (`user_totp.security_key_required`),
@@ -124,10 +125,10 @@ virtuel (compte, TOTP, clé, reconnexion par la clé).
 ## Reste
 
 - **Extension** : ses pages ont leur propre origine (`chrome-extension://…`),
-  qui ne peut pas utiliser les passkeys du domaine du serveur. Piste :
-  ouvrir la connexion dans un onglet de l'interface web et reprendre la
-  session.
-- **Code PIN dans l'extension** (déverrouillage rapide local).
+  qui ne peut pas utiliser les passkeys du domaine du serveur ; une page du
+  serveur fait le geste à sa place ([`DEVERROUILLAGE.md`](DEVERROUILLAGE.md),
+  étape 4) pour le second facteur et pour déverrouiller avec une passkey du
+  compte. Pas encore pour se connecter sans mot de passe.
 - La **copie hors ligne** ne se rafraîchit pas après une connexion par
   passkey (ses paramètres Argon2id viennent d'une connexion par mot de
   passe) : elle attend la suivante.

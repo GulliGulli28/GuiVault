@@ -8,7 +8,7 @@
 import { setTokens } from "../../src/lib/api";
 import { deserializeSession, serializeSession, type StoredSession } from "../../src/lib/persist";
 import type { ManifestProblem } from "../../src/lib/manifest";
-import type { AccountBlobs, DecodedItem, SessionState } from "../../src/lib/session";
+import type { AccountBlobs, DecodedItem, PendingLogin, SessionState } from "../../src/lib/session";
 import type { Payload, TokenPair, UserProfile } from "../../src/lib/types";
 
 export const LOCK_ALARM = "guivault-lock";
@@ -236,6 +236,28 @@ export async function savePin(pin: PinSeal | null) {
   else await chrome.storage.session.remove("pin");
 }
 
+/** Une connexion arrêtée au second facteur, que le popup de la barre
+ * d'outils confie à la fenêtre détachée qui fera signer la clé de sécurité
+ * (`relay.ts`) — le popup, lui, se fermerait. Elle contient la clé étirée du
+ * mot de passe : en mémoire seulement, le temps du défi (cinq minutes), et
+ * retirée dès qu'on la lit. */
+export interface StashedLogin {
+  serverUrl: string;
+  pending: PendingLogin;
+  expiresAt: number;
+}
+
+export async function stashLogin(serverUrl: string, pending: PendingLogin) {
+  await chrome.storage.session.set({ pendingLogin: { serverUrl, pending, expiresAt: Date.now() + 5 * 60_000 } satisfies StashedLogin });
+}
+
+export async function takeStashedLogin(): Promise<StashedLogin | null> {
+  const r = await chrome.storage.session.get("pendingLogin");
+  await chrome.storage.session.remove("pendingLogin");
+  const s = r.pendingLogin as StashedLogin | undefined;
+  return s && s.expiresAt > Date.now() ? s : null;
+}
+
 /** Le PIN lui-même, scellé sous la user key (`sealPinText`), sur le disque :
  * il ne s'ouvre qu'une fois le compte rouvert (mot de passe ou passkey), et
  * sert alors à réarmer le PIN pour la nouvelle session — sans le redemander
@@ -268,6 +290,10 @@ export interface PasskeyUnlock {
   salt: string;
   sealed: string;
   createdAt: string;
+  /** Une passkey du compte, sur le domaine du serveur (un téléphone…),
+   * lue par la page relais du serveur (`relay.ts`) ; absent : une passkey
+   * propre à l'extension. */
+  relay?: boolean;
 }
 
 export async function loadPasskeyUnlocks(): Promise<PasskeyUnlock[]> {

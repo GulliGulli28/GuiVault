@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, currentTokens, errorMessage, setBaseUrl, setSessionLostHandler, setTokens, setTokensChangedHandler } from "../../src/lib/api";
 import { filterEntities, indexItems, toEntities } from "../../src/lib/entities";
 import { buildVaultTree } from "../../src/lib/vaultTree";
 import { describeSecret, isSecret, uriHost } from "../../src/lib/items";
-import { openOffline, acceptIntegrity, acceptRollback, closeLocal, loadItems, login, openLocal, payloadEntity, payloadName, refresh, setDeviceLabel, type DecodedItem, type SessionState, type VaultView } from "../../src/lib/session";
+import { openOffline, acceptIntegrity, acceptRollback, closeLocal, loadItems, login, resumeLogin, openLocal, payloadEntity, payloadName, refresh, setDeviceLabel, type DecodedItem, type LoginOutcome, type SessionState, type VaultView } from "../../src/lib/session";
 import { applyBackend } from "./backend";
 import { coffreLabel, knownCoffres, nativeCoffre } from "./nativeHost";
 import { loginScore } from "../../src/lib/urimatch";
@@ -14,7 +14,7 @@ import { ItemTile, ItemTree, KIND_ICONS } from "../../src/components/ItemTree";
 import { TotpCode } from "../../src/components/TotpCode";
 import { TotpList } from "../../src/components/TotpList";
 import { ItemForm } from "../../src/components/forms/ItemForm";
-import { IconGlobe, IconIdentity } from "../../src/components/secret-icons";
+import { IconGlobe, IconIdentity, IconPasskey } from "../../src/components/secret-icons";
 import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconEdit, IconExternal, IconLock, IconPlus, IconRefresh, IconSearch, IconSettings, IconTrash } from "../../src/components/ui-icons";
 import { useVaultColors, vaultColor } from "../../src/lib/vaultColors";
 import { personInitials } from "../../src/lib/tiles";
@@ -35,10 +35,11 @@ import { ReferenceNotice } from "../../src/components/ReferenceNotice";
 import { OfflineSetting } from "../../src/components/OfflineSetting";
 import { loadOfflineCopy, refreshOfflineCopy, type OfflineCopy } from "../../src/lib/offline";
 import { copyText, formatAgo, InfoTip, PasswordInput, SettingRow } from "../../src/components/ui";
-import { clearLocked, clearLockReason, loadLocked, lock, lockReason, loadItemsCache, loadPopupState, loadSession, loadSettings, parseOtpPatterns, POPUP_STATE_TTL_MS, saveItemsCache, savePopupState, saveSession, saveSettings, saveTokens, touchLock, type ItemsCache, type LockedSession, type LockReason, type PopupView, type Settings } from "./store";
+import { clearLocked, clearLockReason, loadLocked, lock, lockReason, loadItemsCache, loadPopupState, loadSession, loadSettings, parseOtpPatterns, POPUP_STATE_TTL_MS, saveItemsCache, savePopupState, saveSession, saveSettings, saveTokens, stashLogin, takeStashedLogin, touchLock, type ItemsCache, type StashedLogin, type LockedSession, type LockReason, type PopupView, type Settings } from "./store";
 import { PinSettings, UnlockSettings, UnlockView } from "./Unlock";
 import { rearmPin } from "./unlockFlow";
-import { closeDetached, detachedAction } from "./detached";
+import { closeDetached, detachedAction, inToolbarPopup, openDetached } from "./detached";
+import { relaySigner } from "./relay";
 import { deleteItem, saveLogin, savePayload } from "./vaultops";
 import type { FillTabReply, PopupToBackground } from "./messages";
 import { t, translated } from "../../src/lib/i18n";
@@ -306,6 +307,12 @@ export function Popup() {
   // La fenêtre détachée de la passkey n'y touche pas non plus : le popup
   // suivant rouvre là où on l'avait laissé, pas sur ses réglages à elle.
   const vaultOpen = screen.kind === "vault" && !detachedAction();
+  // La connexion arrêtée au second facteur que le popup a confiée à cette
+  // fenêtre détachée (`stashLogin`) : `undefined` le temps de la lire.
+  const [stashed, setStashed] = useState<StashedLogin | null | undefined>(undefined);
+  useEffect(() => {
+    if (detachedAction() === "second-factor") void takeStashedLogin().then(setStashed);
+  }, []);
   useEffect(() => {
     if (!restored || !vaultOpen) return;
     void savePopupState({ tab, view, query, filter, draft: view.kind === "new" || view.kind === "edit" ? draft : null, at: Date.now() });
@@ -519,12 +526,24 @@ export function Popup() {
           onSignOut={signOut}
         />
       ) : screen.kind === "login" ? (
-        <LoginChooser
-          settings={settings}
-          reason={screen.reason}
-          onSettings={(s) => { setSettings(s); void saveSettings(s); }}
-          onSession={opened}
-        />
+        detachedAction() === "second-factor" ? (
+          // La fenêtre détachée de la clé de sécurité : la connexion que le
+          // popup lui a confiée, et rien d'autre.
+          <LoginView
+            settings={settings}
+            reason={screen.reason}
+            resume={stashed}
+            onSettings={(s) => { setSettings(s); void saveSettings(s); }}
+            onSession={async (state, tokens) => { await opened(state, tokens); closeDetached(); }}
+          />
+        ) : (
+          <LoginChooser
+            settings={settings}
+            reason={screen.reason}
+            onSettings={(s) => { setSettings(s); void saveSettings(s); }}
+            onSession={opened}
+          />
+        )
       ) : view.kind === "settings" ? (
         <SettingsView settings={settings} state={screen.kind === "vault" ? screen.state : null} say={say} onSettings={(s) => { setSettings(s); void saveSettings(s).then(() => settingsChanged("extension")); void touchLock(s.lockMinutes); }} onIconsFetched={() => void reloadCache()} onBack={() => go({ kind: "list" })} />
       ) : view.kind === "edit" && current ? (
@@ -1027,7 +1046,12 @@ function OtpPatterns({ settings, onSettings }: { settings: Settings; onSettings:
   );
 }
 
-function LoginView({ settings, reason, onSettings, onSession }: { settings: Settings; reason: LockReason | null; onSettings: (s: Settings) => void; onSession: (state: SessionState, tokens: TokenPair) => Promise<void> }) {
+type TotpOutcome = Extract<LoginOutcome, { kind: "totp" }>;
+
+/** `resume` : la fenêtre détachée qui reprend une connexion au second
+ * facteur pour faire signer la clé de sécurité par le relais du serveur
+ * (`relay.ts`) ; `null`, il n'y en a pas (ou plus). */
+function LoginView({ settings, reason, resume, onSettings, onSession }: { settings: Settings; reason: LockReason | null; resume?: StashedLogin | null; onSettings: (s: Settings) => void; onSession: (state: SessionState, tokens: TokenPair) => Promise<void> }) {
   const [serverUrl, setServerUrl] = useState(settings.serverUrl);
   const [email, setEmail] = useState(settings.email);
   const [password, setPassword] = useState("");
@@ -1035,7 +1059,7 @@ function LoginView({ settings, reason, onSettings, onSession }: { settings: Sett
   const [inlineAutofill, setInlineAutofill] = useState(settings.inlineAutofill);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [totp, setTotp] = useState<{ verify: (code: string) => Promise<SessionState> } | null>(null);
+  const [totp, setTotp] = useState<{ out: TotpOutcome; tokensP: Promise<TokenPair>; serverUrl: string } | null>(null);
   const [code, setCode] = useState("");
   const [more, setMore] = useState(!settings.serverUrl);
   /** Le serveur ne répond pas : la copie hors ligne de ce compte, s'il y en
@@ -1096,7 +1120,7 @@ function LoginView({ settings, reason, onSettings, onSession }: { settings: Sett
       const tokensP = capture();
       const out = await login(email, password);
       if (out.kind === "ok") await finish(out.session, tokensP);
-      else setTotp({ verify: async (c) => { const s = await out.verify(c); await finish(s, tokensP); return s; } });
+      else setTotp({ out, tokensP, serverUrl: url });
     } catch (err) {
       const down = !(err instanceof ApiError) || err.status >= 500;
       if (down) setUnreachable(true);
@@ -1106,17 +1130,67 @@ function LoginView({ settings, reason, onSettings, onSession }: { settings: Sett
     }
   };
 
-  if (totp) {
+  // La clé de sécurité se signe sur le domaine du serveur, par sa page
+  // relais ; depuis le popup de la barre d'outils, dans une fenêtre
+  // détachée, à qui la connexion est confiée (le popup se fermerait).
+  const withKey = async () => {
+    if (!totp) return;
+    if (inToolbarPopup()) {
+      await stashLogin(totp.serverUrl, totp.out.pending());
+      await openDetached("second-factor");
+      return;
+    }
+    setBusy(t("Clé de sécurité…"));
+    setError(null);
+    try {
+      await finish(await totp.out.withKey(relaySigner(totp.serverUrl)), totp.tokensP);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (!resume || resumed.current) return;
+    resumed.current = true;
+    setBaseUrl(resume.serverUrl);
+    setTotp({ out: resumeLogin(resume.pending), tokensP: capture(), serverUrl: resume.serverUrl });
+  }, [resume]);
+  // Reprise dans la fenêtre détachée : la clé est demandée tout de suite.
+  const autoKey = useRef(false);
+  useEffect(() => {
+    if (!resume || !totp || autoKey.current) return;
+    autoKey.current = true;
+    void withKey();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resume, totp]);
+
+  if (resume === null && !totp) {
     return (
-      <form onSubmit={async (e) => { e.preventDefault(); setBusy(t("Vérification…")); setError(null); try { await totp.verify(code); } catch (err) { setError(errorMessage(err)); } finally { setBusy(null); } }} className="flex flex-col gap-4 px-7 py-6">
+      <div className="flex flex-col gap-4 px-7 py-6">
+        <p className="callout callout-warn">{t("Connexion expirée : recommencez depuis l'extension.")}</p>
+        <button type="button" onClick={closeDetached} className="btn btn-secondary w-full">{t("Fermer")}</button>
+      </div>
+    );
+  }
+
+  if (totp) {
+    const keyFirst = totp.out.keyRequired && totp.out.webauthn;
+    return (
+      <form onSubmit={async (e) => { e.preventDefault(); setBusy(t("Vérification…")); setError(null); try { await finish(await totp.out.verify(code), totp.tokensP); } catch (err) { setError(errorMessage(err)); } finally { setBusy(null); } }} className="flex flex-col gap-4 px-7 py-6">
         <div>
           <h1 className="text-[20px] font-semibold tracking-[-0.015em]">{t("Second facteur")}</h1>
-          <p className="page-sub">{t("Le code de votre application, ou un code de récupération.")}</p>
+          <p className="page-sub">{keyFirst ? t("Votre clé de sécurité, ou un code de récupération.") : t("Le code de votre application, ou un code de récupération.")}</p>
         </div>
-        <input value={code} onChange={(e) => setCode(e.target.value)} autoFocus inputMode="numeric" autoComplete="one-time-code" placeholder="123 456" aria-label={t("Code")} className="input input-mono h-[42px] text-center text-[16px] tracking-[0.2em]" />
+        {totp.out.webauthn && (
+          <button type="button" onClick={() => void withKey()} disabled={busy !== null} className={`btn ${keyFirst ? "btn-primary" : "btn-secondary"} btn-lg w-full gap-2`}><IconPasskey size={16} /> {t("Utiliser ma clé de sécurité")}</button>
+        )}
+        <input value={code} onChange={(e) => setCode(e.target.value)} autoFocus={!keyFirst} inputMode={keyFirst ? "text" : "numeric"} autoComplete="one-time-code" placeholder={keyFirst ? "XXXXX-XXXXX" : "123 456"} aria-label={keyFirst ? t("Code de récupération") : t("Code")} className="input input-mono h-[42px] text-center text-[16px] tracking-[0.2em]" />
         {error && <p className="callout callout-danger">{error}</p>}
-        <button type="submit" disabled={!code.trim() || busy !== null} className="btn btn-primary btn-lg w-full">{busy ?? t("Valider")}</button>
-        <button type="button" onClick={() => { setTotp(null); setCode(""); }} className="btn btn-ghost w-full">{t("Revenir")}</button>
+        <button type="submit" disabled={!code.trim() || busy !== null} className={`btn ${keyFirst ? "btn-secondary" : "btn-primary"} btn-lg w-full`}>{busy ?? t("Valider")}</button>
+        {!resume && <button type="button" onClick={() => { setTotp(null); setCode(""); }} className="btn btn-ghost w-full">{t("Revenir")}</button>}
       </form>
     );
   }

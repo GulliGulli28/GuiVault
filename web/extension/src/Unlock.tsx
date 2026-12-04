@@ -14,7 +14,7 @@ import { IconPasskey } from "../../src/components/secret-icons";
 import { locale, t } from "../../src/lib/i18n";
 import { findPasskeyUnlock, loadPinSetting, type LockedSession, type LockReason, type PasskeyUnlock } from "./store";
 import { inToolbarPopup, openDetached } from "./detached";
-import { enrollPasskey, extensionPasskeysSupported, forgetPasskey, hasPin, removePin, setPin as definePin, unlockWithPassword, unlockWithPasskey, unlockWithPin } from "./unlockFlow";
+import { enrollAccountPasskey, enrollPasskey, extensionPasskeysSupported, forgetPasskey, hasPin, removePin, setPin as definePin, unlockWithPassword, unlockWithPasskey, unlockWithPin } from "./unlockFlow";
 
 /** `auto` : la fenêtre détachée, ouverte pour la passkey, la demande tout de
  * suite (`detached.ts`). */
@@ -130,6 +130,9 @@ export function UnlockSettings({ state, serverUrl, say, enroll, onEnrolled }: { 
   const [entry, setEntry] = useState<PasskeyUnlock | null>(null);
   // `enroll` : la fenêtre détachée, ouverte pour ajouter la passkey.
   const [asking, setAsking] = useState(!!enroll);
+  /** Où est la passkey : une propre à l'extension (cet ordinateur, une clé
+   * USB), ou une du compte, lue par la page du serveur (un téléphone). */
+  const [where, setWhere] = useState<"device" | "account">("device");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -146,7 +149,7 @@ export function UnlockSettings({ state, serverUrl, say, enroll, onEnrolled }: { 
     try {
       const v = await verifyMasterPassword(state, password);
       if (v !== "ok") throw new Error(v === "wrong" ? t("Mot de passe maître incorrect.") : t("Session à rouvrir avec le mot de passe maître d'abord."));
-      setEntry(await enrollPasskey(state, serverUrl));
+      setEntry(where === "account" ? await enrollAccountPasskey(state, serverUrl) : await enrollPasskey(state, serverUrl));
       setAsking(false);
       setPassword("");
       say(t("Passkey ajoutée : elle rouvre GuiVault ici."));
@@ -168,7 +171,7 @@ export function UnlockSettings({ state, serverUrl, say, enroll, onEnrolled }: { 
     <>
       <SettingRow
         title={t("Déverrouiller avec une passkey")}
-        desc={!supported ? t("Ce navigateur ne le permet pas.") : entry ? t("Ajoutée le {0}.", new Date(entry.createdAt).toLocaleDateString(locale())) : t("Windows Hello, Touch ID ou une clé de sécurité.")}
+        desc={!supported ? t("Ce navigateur ne le permet pas.") : entry ? (entry.relay ? t("Passkey du compte, ajoutée le {0}.", new Date(entry.createdAt).toLocaleDateString(locale())) : t("Ajoutée le {0}.", new Date(entry.createdAt).toLocaleDateString(locale()))) : t("Windows Hello, Touch ID, une clé de sécurité ou un téléphone.")}
       >
         {supported && (entry
           ? <button type="button" onClick={() => void remove()} className="btn btn-secondary">{t("Retirer")}</button>
@@ -176,6 +179,11 @@ export function UnlockSettings({ state, serverUrl, say, enroll, onEnrolled }: { 
       </SettingRow>
       {asking && !entry && (
         <form onSubmit={add} className="flex flex-col gap-2.5 border-t border-[var(--c-border)] px-3.5 py-3">
+          <div className="segmented flex w-full" role="radiogroup" aria-label={t("Où est la passkey")}>
+            <button type="button" role="radio" aria-checked={where === "device"} data-active={where === "device"} onClick={() => setWhere("device")} className="flex-1">{t("Cet appareil ou une clé")}</button>
+            <button type="button" role="radio" aria-checked={where === "account"} data-active={where === "account"} onClick={() => setWhere("account")} className="flex-1">{t("Téléphone")}</button>
+          </div>
+          {where === "account" && <span className="text-[12px] text-[var(--c-text-muted)]">{t("Une passkey du compte, ajoutée dans l'interface web.")}</span>}
           <label htmlFor="unlock-passkey-password" className="field-label">{t("Mot de passe maître")}</label>
           <PasswordInput id="unlock-passkey-password" value={password} onChange={setPassword} autoFocus autoComplete="current-password" />
           {error && <p className="callout callout-danger">{error}</p>}

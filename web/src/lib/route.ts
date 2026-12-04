@@ -1,6 +1,6 @@
 /** Un routeur minuscule sur le fragment : `#/vault/<id>`,
  * `#/vault/<id>/item/<id>`, `#/vault/<id>/new/<genre>` (créer, depuis l'accueil), `#/vault/<id>/settings`, `#/vault/<id>/tools`, `#/vault/<id>/trash`, `#/settings/<section>`, `#/more`,
- * `#/invitations`, `#/generator`, `#/totp`, `#/sends`, `#/health`, `#/admin`, et `#/send/<id>/<secret>`
+ * `#/invitations`, `#/generator`, `#/totp`, `#/sends`, `#/health`, `#/admin`, `#/send/<id>/<secret>` et `#/relay/<demande>`
  * — un lien de partage, ouvert sans compte (le secret reste dans le
  * fragment, le serveur ne le voit jamais). `#/account` d'avant mène au
  * compte dans les paramètres. */
@@ -26,7 +26,9 @@ export type Route =
   /** Administration du serveur (comptes, inscriptions) : administrateurs. */
   | { page: "admin" }
   /** Un lien de partage reçu : public, hors session. */
-  | { page: "send"; id: string; secret: string };
+  | { page: "send"; id: string; secret: string }
+  /** Le relais WebAuthn de l'extension (`lib/relay.ts`). */
+  | { page: "relay"; request: string };
 
 export type SettingsSection = "apparence" | "compte" | "securite" | "saisie" | "agent-ssh" | "application" | "urgence" | "sessions";
 const SECTIONS: SettingsSection[] = ["apparence", "compte", "securite", "saisie", "agent-ssh", "application", "urgence", "sessions"];
@@ -58,6 +60,7 @@ export function parseRoute(hash: string): Route {
   }
   if (parts[0] === "admin") return { page: "admin" };
   if (parts[0] === "send" && parts[1]) return { page: "send", id: parts[1], secret: parts[2] ?? "" };
+  if (parts[0] === "relay" && parts[1]) return { page: "relay", request: parts[1] };
   return { page: "home" };
 }
 
@@ -78,6 +81,7 @@ export function routeHash(r: Route): string {
     case "tag": return `#/tag/${encodeURIComponent(r.tag)}`;
     case "admin": return "#/admin";
     case "send": return `#/send/${r.id}/${r.secret}`;
+    case "relay": return `#/relay/${r.request}`;
   }
 }
 

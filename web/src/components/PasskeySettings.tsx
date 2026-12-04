@@ -76,7 +76,7 @@ export function PasskeySettings({ ctx, totp }: { ctx: PageContext; totp: boolean
             title={<>{t("Exiger la clé de sécurité")} <InfoTip label={t("Ce que change cette option")} items={[
               { text: t("Le code de l'application n'est plus accepté : un site d'hameçonnage ne peut rien en faire."), tone: "ok" },
               { text: t("Vos codes de récupération restent le seul recours : gardez-les."), tone: "warn" },
-              { text: t("L'application, l'extension, gv et Guiterm ne savent pas utiliser la clé : leurs sessions ouvertes restent, une nouvelle connexion y demande un code de récupération."), tone: "warn" },
+              { text: t("L'application, gv et Guiterm ne savent pas utiliser la clé : leurs sessions ouvertes restent, une nouvelle connexion y demande un code de récupération. L'extension la fait signer par une page de ce serveur."), tone: "warn" },
             ]} /></>}
             desc={list?.length ? (required ? t("Le code de l'application n'est plus accepté.") : t("Refuser le code de l'application à la connexion.")) : t("Ajoutez d'abord une clé de sécurité ou une passkey.")}
           >
