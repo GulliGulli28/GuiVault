@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { PageContext } from "../App";
 import { api, errorMessage } from "../lib/api";
-import { passkeysSupported, registerPasskey, registerSecurityKey } from "../lib/accountPasskeys";
+import { passkeysSupported, registerPasskey, registerSecurityKey, setSecurityKeyRequired } from "../lib/accountPasskeys";
 import type { AccountPasskey } from "../lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { IconPasskey } from "./secret-icons";
@@ -20,11 +20,17 @@ export function PasskeySettings({ ctx, totp }: { ctx: PageContext; totp: boolean
   const [list, setList] = useState<AccountPasskey[] | null>(null);
   const [adding, setAdding] = useState<null | "passkey" | "key">(null);
   const [removing, setRemoving] = useState<AccountPasskey | null>(null);
+  // La clé exigée au second facteur (le code TOTP n'y vaut plus) ; `toggling`
+  // : la valeur demandée, le temps de redemander le mot de passe maître.
+  const [required, setRequired] = useState(false);
+  const [toggling, setToggling] = useState<boolean | null>(null);
   const closeAdd = useCallback(() => setAdding(null), []);
+  const closeToggle = useCallback(() => setToggling(null), []);
   const cancelRemove = useCallback(() => setRemoving(null), []);
   const { error } = ctx;
   const load = useCallback(() => {
     api.passkeys().then(setList).catch((e) => error(errorMessage(e)));
+    api.totpStatus().then((s) => setRequired(!!s.security_key_required)).catch(() => setRequired(false));
   }, [error]);
   // Désactiver le TOTP retire les clés de sécurité (côté serveur) : la liste
   // se relit.
@@ -65,6 +71,18 @@ export function PasskeySettings({ ctx, totp }: { ctx: PageContext; totp: boolean
             <button onClick={() => setAdding("key")} disabled={!totp} className="btn btn-secondary"><IconPlus size={14} /> {t("Ajouter")}</button>
           </SettingRow>
         )}
+        {enabled && supported && totp && (
+          <SettingRow
+            title={<>{t("Exiger la clé de sécurité")} <InfoTip label={t("Ce que change cette option")} items={[
+              { text: t("Le code de l'application n'est plus accepté : un site d'hameçonnage ne peut rien en faire."), tone: "ok" },
+              { text: t("Vos codes de récupération restent le seul recours : gardez-les."), tone: "warn" },
+              { text: t("L'application, l'extension, gv et Guiterm ne savent pas utiliser la clé : leurs sessions ouvertes restent, une nouvelle connexion y demande un code de récupération."), tone: "warn" },
+            ]} /></>}
+            desc={list?.length ? (required ? t("Le code de l'application n'est plus accepté.") : t("Refuser le code de l'application à la connexion.")) : t("Ajoutez d'abord une clé de sécurité ou une passkey.")}
+          >
+            <button type="button" role="switch" aria-checked={required} aria-label={t("Exiger la clé de sécurité")} disabled={!required && !list?.length} onClick={() => setToggling(!required)} className="switch" />
+          </SettingRow>
+        )}
         {list?.map((p) => (
           <div key={p.id} className="setting-row">
             <span className="tile tile-neutral" style={{ "--tile-size": "34px" } as React.CSSProperties}><IconPasskey size={16} /></span>
@@ -79,6 +97,7 @@ export function PasskeySettings({ ctx, totp }: { ctx: PageContext; totp: boolean
         ))}
       </div>
       {adding && <AddPasskeyDialog ctx={ctx} securityKey={adding === "key"} onClose={closeAdd} onAdded={load} />}
+      {toggling !== null && <RequireKeyDialog ctx={ctx} required={toggling} onClose={closeToggle} onDone={load} />}
       {removing && (
         <ConfirmDialog
           title={t("Retirer « {0} » ?", removing.name)}
@@ -136,6 +155,45 @@ function AddPasskeyDialog({ ctx, securityKey, onClose, onAdded }: { ctx: PageCon
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="btn btn-ghost">{t("Annuler")}</button>
           <button type="submit" disabled={busy || !password || !name.trim()} className="btn btn-primary">{busy ? (securityKey ? t("Clé…") : t("Passkey…")) : t("Continuer")}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Exiger la clé de sécurité, ou ne plus l'exiger : le mot de passe maître,
+ * redemandé dans les deux sens. */
+function RequireKeyDialog({ ctx, required, onClose, onDone }: { ctx: PageContext; required: boolean; onClose: () => void; onDone: () => void }) {
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await setSecurityKeyRequired(ctx.session, required, password);
+      ctx.notify(required ? t("Clé de sécurité exigée : le code de l'application n'est plus accepté.") : t("Clé de sécurité plus exigée : le code de l'application revaut."));
+      onDone();
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={required ? t("Exiger la clé de sécurité") : t("Ne plus exiger la clé de sécurité")} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-3">
+        {required && <p className="callout callout-warn">{t("Gardez vos codes de récupération : sans clé, ils seront le seul moyen d'entrer.")}</p>}
+        <div>
+          <label htmlFor="require-key-password" className="field-label">{t("Mot de passe maître")}</label>
+          <PasswordInput id="require-key-password" value={password} onChange={setPassword} autoFocus autoComplete="current-password" />
+        </div>
+        {error && <p className="callout callout-danger">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn btn-ghost">{t("Annuler")}</button>
+          <button type="submit" disabled={busy || !password} className="btn btn-primary">{busy ? t("Vérification…") : required ? t("Exiger") : t("Ne plus exiger")}</button>
         </div>
       </form>
     </Modal>

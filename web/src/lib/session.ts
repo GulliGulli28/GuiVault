@@ -149,6 +149,9 @@ export type LoginOutcome =
       verify: (code: string) => Promise<SessionState>;
       /** Le compte a une clé de sécurité : la signer remplace le code. */
       webauthn: boolean;
+      /** Le compte exige sa clé : le code de l'application est refusé, seul
+       * un code de récupération la remplace. */
+      keyRequired: boolean;
       withKey: () => Promise<SessionState>;
     };
 
@@ -172,6 +175,7 @@ export async function login(email: string, password: string): Promise<LoginOutco
     kind: "totp",
     verify: async (code) => finish(await api.totpVerify(token, code.replace(/\s+/g, ""))),
     webauthn: !!res.challenge.webauthn,
+    keyRequired: !!res.challenge.security_key_required,
     withKey: async () => finish(await signSecondFactor(token)),
   };
 }

@@ -5567,6 +5567,207 @@ async fn security_keys_as_second_factor() {
 }
 
 #[tokio::test]
+async fn a_required_security_key_refuses_the_totp_code() {
+    use guivault_server::webauthn::{RelyingParty, testing::SoftAuthenticator};
+    let rp = RelyingParty::from_public_url("https://vault.test").unwrap();
+    let rp2 = rp.clone();
+    let Some(server) = TestServer::start_with(RegistrationMode::Open, move |c| c.passkeys = Some(rp2)).await else {
+        return;
+    };
+    let email = "alice-req@t.io";
+    let alice = User::register(&server, email, "pw-alice").await;
+    let good = auth_key_of(&alice, "pw-alice").await;
+    let require = |required: bool, auth_key: Vec<u8>| {
+        alice
+            .req(reqwest::Method::PUT, "/auth/totp/security-key")
+            .json(&SecurityKeyRequirement { required, auth_key })
+            .send()
+    };
+    // Sans TOTP, rien à exiger.
+    let body = status!(require(true, good.clone()).await.unwrap(), StatusCode::CONFLICT);
+    assert!(body.contains("totp_not_enabled"), "{body}");
+
+    let setup: TotpSetupResponse = serde_json::from_str(&status!(
+        alice
+            .req(reqwest::Method::POST, "/auth/totp/setup")
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::OK
+    ))
+    .unwrap();
+    let totp = totp_rs::TOTP::new(
+        totp_rs::Algorithm::SHA1,
+        6,
+        1,
+        30,
+        totp_rs::Secret::Encoded(setup.secret.clone()).to_bytes().unwrap(),
+        Some("GuiVault".into()),
+        email.into(),
+    )
+    .unwrap();
+    let enabled: TotpEnableResponse = serde_json::from_str(&status!(
+        alice
+            .req(reqwest::Method::POST, "/auth/totp/enable")
+            .json(&TotpCodeRequest {
+                code: totp.generate_current().unwrap()
+            })
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::OK
+    ))
+    .unwrap();
+    // Sans clé, l'exiger fermerait le compte.
+    let body = status!(require(true, good.clone()).await.unwrap(), StatusCode::CONFLICT);
+    assert!(body.contains("no_security_key"), "{body}");
+
+    let key = SoftAuthenticator::new(31);
+    let opts: PasskeyRegistrationOptions = serde_json::from_str(&status!(
+        alice
+            .req(reqwest::Method::POST, "/auth/passkeys/register/start")
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::OK
+    ))
+    .unwrap();
+    let (client_data_json, attestation_object) = key.register(&rp.id, &rp.origin, &opts.challenge);
+    let info: PasskeyInfo = serde_json::from_str(&status!(
+        alice
+            .req(reqwest::Method::POST, "/auth/passkeys")
+            .json(&PasskeyRegistrationRequest {
+                challenge_id: opts.challenge_id,
+                auth_key: good.clone(),
+                name: "YubiKey".into(),
+                credential_id: key.credential_id.clone(),
+                client_data_json,
+                attestation_object,
+                protected_user_key: None,
+            })
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::CREATED
+    ))
+    .unwrap();
+
+    // Le mot de passe maître est redemandé.
+    let mut wrong = good.clone();
+    wrong[0] ^= 1;
+    let body = status!(require(true, wrong).await.unwrap(), StatusCode::UNAUTHORIZED);
+    assert!(body.contains("invalid_credentials"), "{body}");
+    status!(require(true, good.clone()).await.unwrap(), StatusCode::NO_CONTENT);
+    let st: TotpStatus = alice.get("/auth/totp").await;
+    assert!(st.enabled && st.security_key_required);
+
+    // À la connexion : le défi le dit, le code est refusé, un code de
+    // récupération passe.
+    let http = Client::new();
+    let pre: PreloginResponse = http
+        .post(format!("{}/auth/prelogin", server.base))
+        .json(&PreloginRequest { email: email.into() })
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let lm = gc::prepare_login("pw-alice", &pre.kdf_salt, pre.kdf).unwrap();
+    let password_step = || async {
+        let body = status!(
+            http.post(format!("{}/auth/login", server.base))
+                .json(&LoginRequest {
+                    email: email.into(),
+                    auth_key: lm.auth_key.as_bytes().to_vec(),
+                    device_name: None,
+                })
+                .send()
+                .await
+                .unwrap(),
+            StatusCode::ACCEPTED
+        );
+        serde_json::from_str::<TotpChallenge>(&body).unwrap()
+    };
+    let verify = |token: String, code: String| {
+        http.post(format!("{}/auth/totp/verify", server.base))
+            .json(&TotpVerifyRequest {
+                totp_token: token,
+                code,
+            })
+            .send()
+    };
+    let ch = password_step().await;
+    assert!(ch.webauthn && ch.security_key_required);
+    let body = status!(
+        verify(ch.totp_token.clone(), totp.generate_current().unwrap())
+            .await
+            .unwrap(),
+        StatusCode::FORBIDDEN
+    );
+    assert!(body.contains("security_key_required"), "{body}");
+    status!(
+        verify(ch.totp_token.clone(), enabled.recovery_codes[0].clone())
+            .await
+            .unwrap(),
+        StatusCode::OK
+    );
+
+    // La dernière clé ne se retire pas tant qu'elle est exigée.
+    let body = status!(
+        alice
+            .req(reqwest::Method::DELETE, &format!("/auth/passkeys/{}", info.id))
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::CONFLICT
+    );
+    assert!(body.contains("last_security_key"), "{body}");
+    let listed: Vec<PasskeyInfo> = alice.get("/auth/passkeys").await;
+    assert_eq!(listed.len(), 1, "le retrait refusé ne retire rien");
+
+    // Ne plus l'exiger (mot de passe maître), puis la retirer : le code
+    // revaut.
+    status!(require(false, good.clone()).await.unwrap(), StatusCode::NO_CONTENT);
+    status!(
+        alice
+            .req(reqwest::Method::DELETE, &format!("/auth/passkeys/{}", info.id))
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::NO_CONTENT
+    );
+    let ch = password_step().await;
+    assert!(!ch.security_key_required);
+    status!(
+        verify(ch.totp_token.clone(), totp.generate_current().unwrap())
+            .await
+            .unwrap(),
+        StatusCode::OK
+    );
+
+    let db = server.db().await;
+    let actions: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM audit_log WHERE actor_id = $1 AND action LIKE 'user.security_key_%' ORDER BY id",
+    )
+    .bind(alice.profile.id)
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    assert_eq!(actions, ["user.security_key_required", "user.security_key_optional"]);
+    let (refused,): (i64,) = sqlx::query_as(
+        "SELECT count(*) FROM audit_log WHERE actor_id = $1 AND action = 'user.totp_failed'
+         AND metadata->>'reason' = 'security_key_required'",
+    )
+    .bind(alice.profile.id)
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(refused, 1);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn the_account_language_is_kept_for_its_emails() {
     let Some(server) = TestServer::start(RegistrationMode::Open).await else {
         return;

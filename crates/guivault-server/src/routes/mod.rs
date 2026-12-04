@@ -82,6 +82,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/totp/setup", post(totp::setup))
         .route("/auth/totp/enable", post(totp::enable))
         .route("/auth/totp/disable", post(totp::disable))
+        .route("/auth/totp/security-key", put(totp::set_security_key_required))
         .route("/events", get(events::events))
         .route("/users/me", get(users::me).delete(users::delete_me))
         .route("/users/me/settings", get(users::get_settings).put(users::put_settings))

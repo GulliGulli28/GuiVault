@@ -297,6 +297,7 @@ pub async fn login(
             super::totp::issue_challenge(&state.db, row.id, validate::device_name(req.device_name), ip).await?;
         challenge.webauthn =
             state.config.passkeys.is_some() && super::passkeys::any_for_user(&state.db, row.id).await?;
+        challenge.security_key_required = super::totp::security_key_required(&state, &state.db, row.id).await?;
         return Ok((StatusCode::ACCEPTED, Json(challenge)).into_response());
     }
 

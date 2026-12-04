@@ -292,6 +292,11 @@ pub struct TotpChallenge {
     /// peut aussi être leur signature (`/auth/2fa/webauthn`).
     #[serde(default)]
     pub webauthn: bool,
+    /// Le compte exige sa clé de sécurité : le code TOTP est refusé
+    /// (`403 security_key_required`), seul un code de récupération la
+    /// remplace.
+    #[serde(default)]
+    pub security_key_required: bool,
 }
 
 /// `POST /auth/2fa/webauthn/start` : le défi de second facteur, après un
@@ -337,6 +342,19 @@ pub struct TotpVerifyRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TotpStatus {
     pub enabled: bool,
+    /// La clé de sécurité est exigée au second facteur (le code TOTP n'y
+    /// vaut plus ; les codes de récupération, si).
+    #[serde(default)]
+    pub security_key_required: bool,
+}
+
+/// `PUT /auth/totp/security-key` : exiger la clé de sécurité au second
+/// facteur, ou ne plus l'exiger. Mot de passe maître redemandé.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecurityKeyRequirement {
+    pub required: bool,
+    #[serde(with = "b64")]
+    pub auth_key: Vec<u8>,
 }
 
 /// Secret fraîchement généré, pas encore actif : l'utilisateur l'enregistre

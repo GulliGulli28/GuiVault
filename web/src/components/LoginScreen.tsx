@@ -21,7 +21,7 @@ export function LoginScreen({ onSession, extra }: { onSession: (s: SessionState)
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [totp, setTotp] = useState<{ verify: (code: string) => Promise<SessionState>; webauthn: boolean; withKey: () => Promise<SessionState> } | null>(null);
+  const [totp, setTotp] = useState<{ verify: (code: string) => Promise<SessionState>; webauthn: boolean; keyRequired: boolean; withKey: () => Promise<SessionState> } | null>(null);
   const [code, setCode] = useState("");
   /** Le serveur ne répond pas (page ouverte depuis le cache, erreur réseau,
    * proxy en 5xx) : la copie hors ligne de ce compte, s'il y en a une. */
@@ -68,7 +68,7 @@ export function LoginScreen({ onSession, extra }: { onSession: (s: SessionState)
       } else {
         const out = await login(email, password);
         if (out.kind === "ok") onSession(out.session);
-        else setTotp({ verify: out.verify, webauthn: out.webauthn, withKey: out.withKey });
+        else setTotp({ verify: out.verify, webauthn: out.webauthn, keyRequired: out.keyRequired, withKey: out.withKey });
       }
     } catch (err) {
       const down = !(err instanceof ApiError) || err.status >= 500;
@@ -123,7 +123,7 @@ export function LoginScreen({ onSession, extra }: { onSession: (s: SessionState)
   };
 
   const title = totp ? t("Second facteur") : mode === "register" ? t("Créer un compte") : t("Déverrouiller");
-  const sub = totp ? (keyUsable ? t("Le code de votre application, ou votre clé de sécurité.") : t("Le code de votre application d'authentification.")) : mode === "register" ? t("Vos secrets seront chiffrés sur cet appareil.") : t("Vos secrets se déchiffrent ici, sur cet appareil.");
+  const sub = totp ? (totp.keyRequired ? t("Votre clé de sécurité, ou un code de récupération.") : keyUsable ? t("Le code de votre application, ou votre clé de sécurité.") : t("Le code de votre application d'authentification.")) : mode === "register" ? t("Vos secrets seront chiffrés sur cet appareil.") : t("Vos secrets se déchiffrent ici, sur cet appareil.");
 
   return (
     <AuthShell
@@ -150,13 +150,22 @@ export function LoginScreen({ onSession, extra }: { onSession: (s: SessionState)
 
       {totp ? (
         <form onSubmit={submitTotp} className="flex flex-col gap-4">
+          {/* Clé exigée : elle passe en premier, le champ n'accepte plus
+              qu'un code de récupération. Hors de l'interface web du serveur
+              (application, extension), la clé ne peut pas signer. */}
+          {totp.keyRequired && keyUsable && (
+            <button type="button" onClick={() => void signWithKey()} disabled={busy !== null} className="btn btn-primary btn-lg w-full gap-2"><IconPasskey size={16} /> {t("Utiliser ma clé de sécurité")}</button>
+          )}
+          {totp.keyRequired && !keyUsable && (
+            <p className="callout">{t("Ce compte exige sa clé de sécurité, que seule l'interface web du serveur sait utiliser. Ici, un code de récupération.")}</p>
+          )}
           <label className="block">
-            <span className="field-label">{t("Code, ou code de récupération")}</span>
-            <input value={code} onChange={(e) => setCode(e.target.value)} autoFocus inputMode="numeric" autoComplete="one-time-code" placeholder="123 456" className="input input-mono h-[42px] text-center text-[16px] tracking-[0.2em]" />
+            <span className="field-label">{totp.keyRequired ? t("Code de récupération") : t("Code, ou code de récupération")}</span>
+            <input value={code} onChange={(e) => setCode(e.target.value)} autoFocus={!totp.keyRequired || !keyUsable} inputMode={totp.keyRequired ? "text" : "numeric"} autoComplete="one-time-code" placeholder={totp.keyRequired ? "xxxxx-xxxxx" : "123 456"} className="input input-mono h-[42px] text-center text-[16px] tracking-[0.2em]" />
           </label>
           {error && <p className="callout callout-danger">{error}</p>}
-          <button type="submit" disabled={!code.trim() || busy !== null} className="btn btn-primary btn-lg w-full">{busy ?? t("Valider")}</button>
-          {keyUsable && (
+          <button type="submit" disabled={!code.trim() || busy !== null} className={`btn ${totp.keyRequired && keyUsable ? "btn-secondary" : "btn-primary"} btn-lg w-full`}>{busy ?? t("Valider")}</button>
+          {keyUsable && !totp.keyRequired && (
             <button type="button" onClick={() => void signWithKey()} disabled={busy !== null} className="btn btn-secondary btn-lg w-full gap-2"><IconPasskey size={16} /> {t("Utiliser une clé de sécurité")}</button>
           )}
           <button type="button" onClick={() => { setTotp(null); setCode(""); setError(null); }} className="btn btn-ghost w-full">{t("Revenir")}</button>

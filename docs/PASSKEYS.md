@@ -89,18 +89,36 @@ la place du code TOTP. YubiKey, Titan, ou celle du système.
   cinq minutes que le code.
 - **Seule, elle ne connecte pas** (`401 security_key_only` sur
   `/auth/passkeys/login`).
+- **Exigée, en option** (Paramètres › Sécurité, « Exiger la clé de
+  sécurité », mot de passe maître redemandé dans les deux sens) : contre
+  l'hameçonnage, le code TOTP n'est plus accepté au second facteur
+  (`403 security_key_required`, sans même être vérifié) ; le défi l'annonce
+  (`security_key_required: true`). Les **codes de récupération** restent le
+  seul recours. Il faut le TOTP actif et au moins une clé ou passkey ; la
+  dernière ne se retire pas tant que c'est exigé (`409 last_security_key`) :
+  on cesse d'abord de l'exiger, plutôt que de voir l'exigence tomber en
+  silence. Désactiver le TOTP emporte l'option avec lui. Sans
+  `GUIVAULT_PUBLIC_URL`, le serveur ne sait plus vérifier une clé :
+  l'exigence est ignorée. L'application, l'extension, `gv` et Guiterm ne
+  signent pas avec la clé : leurs sessions ouvertes restent, une nouvelle
+  connexion y passe par un code de récupération. Audit
+  `user.security_key_required` / `user.security_key_optional`, e-mail au
+  titulaire.
 - Interface web seulement (comme la connexion par passkey) : l'application
   et l'extension ont leur propre origine et gardent le code.
 
 Code : migration `0014` (`protected_user_key` facultative, défi
-`second_factor`), `routes/passkeys.rs` (`second_factor_start`,
-`second_factor`), `routes/totp.rs` (`pending`, `complete_login` partagés
-avec le code) ; web : `lib/securityKey.ts`, `registerSecurityKey`
+`second_factor`), migration `0021` (`user_totp.security_key_required`),
+`routes/passkeys.rs` (`second_factor_start`, `second_factor`),
+`routes/totp.rs` (`pending`, `complete_login` partagés avec le code,
+`set_security_key_required`) ; web : `lib/securityKey.ts`, `registerSecurityKey`
 (`lib/accountPasskeys.ts`), Paramètres › Sécurité, bouton du second facteur
 de `LoginScreen`. Tests : `security_keys_as_second_factor` (`tests/api.rs` :
 TOTP exigé, clé de sécurité ajoutée, connexion mot de passe + clé, clé
 inconnue ou autre site refusés, jeton consommé, connexion seule refusée,
-retirée avec le TOTP) ; aller-retour dans Chromium avec un authentificateur
+retirée avec le TOTP), `a_required_security_key_refuses_the_totp_code`
+(exiger sans clé refusé, mot de passe maître vérifié, code refusé et code
+de récupération accepté, dernière clé gardée, retour au code, audit) ; aller-retour dans Chromium avec un authentificateur
 virtuel (compte, TOTP, clé, reconnexion par la clé).
 
 ## Reste
@@ -110,9 +128,6 @@ virtuel (compte, TOTP, clé, reconnexion par la clé).
   ouvrir la connexion dans un onglet de l'interface web et reprendre la
   session.
 - **Code PIN dans l'extension** (déverrouillage rapide local).
-- Une clé de sécurité **imposée** (refuser le code TOTP une fois une clé
-  ajoutée, contre l'hameçonnage) : à proposer en option, avec ses codes de
-  récupération comme seul recours.
 - La **copie hors ligne** ne se rafraîchit pas après une connexion par
   passkey (ses paramètres Argon2id viennent d'une connexion par mot de
   passe) : elle attend la suivante.

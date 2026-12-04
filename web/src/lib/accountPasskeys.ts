@@ -145,6 +145,21 @@ export async function registerSecurityKey(state: SessionState, name: string, pas
   }
 }
 
+/** Exiger la clé de sécurité au second facteur, ou ne plus l'exiger : le
+ * code TOTP n'y vaut plus, ses codes de récupération restent le recours.
+ * Mot de passe maître redemandé (le serveur le vérifie). */
+export async function setSecurityKeyRequired(state: SessionState, required: boolean, password: string): Promise<void> {
+  const pre = await api.prelogin(state.user.email);
+  requireKdfNotDowngraded(state.user.email, pre.kdf);
+  const master = await c.deriveMasterKey(password, fromBase64(pre.kdf_salt), pre.kdf);
+  master.stretchedKey.fill(0);
+  try {
+    await api.setSecurityKeyRequired(required, toBase64(master.authKey));
+  } finally {
+    master.authKey.fill(0);
+  }
+}
+
 /** Se connecter sans mot de passe maître : la passkey signe le défi du
  * serveur (utilisateur vérifié), et sa PRF rouvre la user key. */
 export async function loginWithPasskey(): Promise<SessionState> {

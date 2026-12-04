@@ -20,8 +20,8 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use guivault_crypto::SymmetricKey;
 use guivault_protocol::{
-    LoginResponse, TotpChallenge, TotpCodeRequest, TotpEnableResponse, TotpSetupResponse, TotpStatus,
-    TotpVerifyRequest, UserProfile,
+    LoginResponse, SecurityKeyRequirement, TotpChallenge, TotpCodeRequest, TotpEnableResponse, TotpSetupResponse,
+    TotpStatus, TotpVerifyRequest, UserProfile,
 };
 use sqlx::PgExecutor;
 use std::net::IpAddr;
@@ -96,6 +96,26 @@ pub async fn is_enabled<'e>(db: impl PgExecutor<'e>, user_id: Uuid) -> sqlx::Res
     Ok(totp_row(db, user_id).await?.is_some_and(|r| r.enabled))
 }
 
+/// Le compte exige-t-il sa clé de sécurité au second facteur ? Seulement
+/// tant que le serveur sait vérifier une clé (`GUIVAULT_PUBLIC_URL`) :
+/// sans, l'exiger fermerait le compte à tout sauf aux codes de récupération.
+pub async fn security_key_required<'e>(state: &AppState, db: impl PgExecutor<'e>, user_id: Uuid) -> sqlx::Result<bool> {
+    if state.config.passkeys.is_none() {
+        return Ok(false);
+    }
+    let row: Option<(bool,)> =
+        sqlx::query_as("SELECT security_key_required FROM user_totp WHERE user_id = $1 AND enabled_at IS NOT NULL")
+            .bind(user_id)
+            .fetch_optional(db)
+            .await?;
+    Ok(row.is_some_and(|(r,)| r))
+}
+
+/// Un code de récupération (10 caractères), et non un code TOTP.
+fn is_recovery_code(code: &str) -> bool {
+    normalize_code(code).len() == 10
+}
+
 /// Vérifie un code TOTP, ou consomme un code de récupération. Un code de
 /// récupération fait 10 caractères, un TOTP 6 chiffres : pas d'ambiguïté.
 pub(crate) async fn check_code(state: &AppState, user_id: Uuid, email: &str, code: &str) -> ApiResult<bool> {
@@ -126,7 +146,117 @@ pub(crate) async fn check_code(state: &AppState, user_id: Uuid, email: &str, cod
 pub async fn status(State(state): State<AppState>, user: AuthUser) -> ApiResult<Json<TotpStatus>> {
     Ok(Json(TotpStatus {
         enabled: is_enabled(&state.db, user.id).await?,
+        security_key_required: security_key_required(&state, &state.db, user.id).await?,
     }))
+}
+
+/// Exiger la clé de sécurité au second facteur, ou ne plus l'exiger. Mot de
+/// passe maître redemandé dans les deux sens : l'un ferme une porte (le code
+/// TOTP), l'autre la rouvre. L'exiger demande le TOTP actif (ses codes de
+/// récupération sont le recours) et au moins une clé ou passkey du compte ;
+/// la dernière ne peut plus être retirée tant que c'est exigé
+/// (`passkeys::delete`). Les sessions ouvertes restent : l'application,
+/// l'extension, `gv` et Guiterm, qui ne savent pas signer avec la clé, les
+/// gardent.
+pub async fn set_security_key_required(
+    State(state): State<AppState>,
+    user: AuthUser,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<SecurityKeyRequirement>,
+) -> ApiResult<StatusCode> {
+    if state.config.passkeys.is_none() {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            "passkeys_disabled",
+            "les clés de sécurité ne sont pas configurées sur ce serveur (GUIVAULT_PUBLIC_URL)",
+        ));
+    }
+    validate::auth_key(&req.auth_key)?;
+    let (hash,): (String,) = sqlx::query_as("SELECT auth_hash FROM users WHERE id = $1")
+        .bind(user.id)
+        .fetch_one(&state.db)
+        .await?;
+    let key = req.auth_key.clone();
+    let ok = tokio::task::spawn_blocking(move || guivault_crypto::verify_auth_key(&key, &hash))
+        .await
+        .map_err(|e| anyhow::anyhow!(e))?;
+    if !ok {
+        return Err(AppError::new(
+            StatusCode::UNAUTHORIZED,
+            "invalid_credentials",
+            "mot de passe incorrect",
+        ));
+    }
+    let mut tx = state.db.begin().await?;
+    // Même verrou que l'ajout et le retrait d'une clé : on ne l'exige pas
+    // pendant qu'on retire la dernière.
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
+    if !is_enabled(&mut *tx, user.id).await? {
+        return Err(AppError::conflict(
+            "totp_not_enabled",
+            "le second facteur n'est pas actif",
+        ));
+    }
+    if req.required && !super::passkeys::any_for_user(&mut *tx, user.id).await? {
+        return Err(AppError::conflict(
+            "no_security_key",
+            "ajoutez d'abord une clé de sécurité ou une passkey",
+        ));
+    }
+    let changed = sqlx::query(
+        "UPDATE user_totp SET security_key_required = $2 WHERE user_id = $1 AND security_key_required <> $2",
+    )
+    .bind(user.id)
+    .bind(req.required)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        == 1;
+    if !changed {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    Audit::new(if req.required {
+        "user.security_key_required"
+    } else {
+        "user.security_key_optional"
+    })
+    .actor(user.id)
+    .ip(ip)
+    .write(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let (subject, body) = if req.required {
+        (
+            crate::mail::text(
+                "Clé de sécurité exigée sur votre compte GuiVault",
+                "Security key now required for your GuiVault account",
+            ),
+            crate::mail::text(
+                "Votre compte GuiVault exige désormais votre clé de sécurité au second facteur : le code de votre \
+                 application ne suffit plus. Vos codes de récupération restent le recours.",
+                "Your GuiVault account now requires your security key as second factor: the code from your app no \
+                 longer works. Your recovery codes remain the fallback.",
+            ),
+        )
+    } else {
+        (
+            crate::mail::text(
+                "Clé de sécurité plus exigée sur votre compte GuiVault",
+                "Security key no longer required for your GuiVault account",
+            ),
+            crate::mail::text(
+                "Votre compte GuiVault n'exige plus votre clé de sécurité : le code de votre application suffit de \
+                 nouveau au second facteur.",
+                "Your GuiVault account no longer requires your security key: the code from your app works again as \
+                 second factor.",
+            ),
+        )
+    };
+    crate::mail::security(&state, &user.email, subject, body);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Génère un secret en attente. Tant que `enable` n'a pas confirmé un code,
@@ -309,6 +439,7 @@ pub async fn issue_challenge<'e>(
     Ok(TotpChallenge {
         totp_token: token,
         webauthn: false,
+        security_key_required: false,
     })
 }
 
@@ -376,6 +507,22 @@ pub async fn verify(
     let user = db::user_by_id(&state.db, ch.user_id)
         .await?
         .ok_or_else(AppError::unauthorized)?;
+    // Clé exigée : le code TOTP n'est pas même vérifié (un code hameçonné
+    // ne vaut rien) ; l'essai compte. Un code de récupération passe.
+    if !is_recovery_code(&req.code) && security_key_required(&state, &state.db, user.id).await? {
+        failed_attempt(&state, &token_hash).await?;
+        Audit::new("user.totp_failed")
+            .actor(user.id)
+            .ip(ip)
+            .meta(serde_json::json!({ "reason": "security_key_required" }))
+            .write(&state.db)
+            .await?;
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            "security_key_required",
+            "ce compte exige sa clé de sécurité : le code de l'application n'est pas accepté (un code de récupération, si)",
+        ));
+    }
     if !check_code(&state, user.id, &user.email, &req.code).await? {
         failed_attempt(&state, &token_hash).await?;
         Audit::new("user.totp_failed")

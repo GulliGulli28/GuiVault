@@ -178,8 +178,9 @@ paramètres ou formats anciens.
   le mot de passe maître. Activée par `GUIVAULT_PUBLIC_URL`.
 - [x] **2FA WebAuthn** : une clé de sécurité à la place du code TOTP, après
   le mot de passe ; à côté du TOTP (son recours), jamais seule
-  ([`PASSKEYS.md`](PASSKEYS.md), « Clé de sécurité »). Reste : l'imposer en
-  option (refuser le code).
+  ([`PASSKEYS.md`](PASSKEYS.md), « Clé de sécurité »). En option, exigée :
+  le code TOTP est alors refusé, les codes de récupération restent le
+  recours.
 - [ ] Passkey et **code PIN dans l'extension** (ses pages ont leur propre
   origine).
 - [ ] Alias d'e-mail dans le générateur (SimpleLogin / addy.io), comme

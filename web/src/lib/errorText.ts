@@ -88,6 +88,8 @@ const BY_CODE: Record<string, string> = translated({
   too_many_passkeys: "Trop de passkeys sur ce compte.",
   security_key_only: "Cette clé ne sert qu'au second facteur.",
   no_security_key: "Aucune clé de sécurité sur ce compte.",
+  security_key_required: "Ce compte exige sa clé de sécurité : le code de l'application n'est pas accepté, un code de récupération l'est.",
+  last_security_key: "Le compte exige sa clé de sécurité : cessez de l'exiger avant de retirer la dernière.",
   item_exists: "Cet élément existe déjà.",
   import_closed: "Ce vault a déjà un manifeste : on n'y importe plus.",
   import_too_large: "Import trop gros pour une seule requête.",

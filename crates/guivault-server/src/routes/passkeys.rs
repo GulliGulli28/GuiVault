@@ -252,6 +252,10 @@ pub async fn delete(
     Path(id): Path<Uuid>,
 ) -> ApiResult<StatusCode> {
     let mut tx = state.db.begin().await?;
+    sqlx::query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user.id)
+        .execute(&mut *tx)
+        .await?;
     let res = sqlx::query("DELETE FROM passkeys WHERE id = $1 AND user_id = $2")
         .bind(id)
         .bind(user.id)
@@ -259,6 +263,15 @@ pub async fn delete(
         .await?;
     if res.rows_affected() == 0 {
         return Err(AppError::not_found("passkey"));
+    }
+    // La clé est exigée au second facteur : retirer la dernière laisserait
+    // le compte aux seuls codes de récupération. Refusé plutôt que de couper
+    // l'exigence en silence ; on la coupe d'abord (mot de passe maître).
+    if super::totp::security_key_required(&state, &mut *tx, user.id).await? && !any_for_user(&mut *tx, user.id).await? {
+        return Err(AppError::conflict(
+            "last_security_key",
+            "le compte exige sa clé de sécurité : ne plus l'exiger avant de retirer la dernière",
+        ));
     }
     Audit::new("passkey.delete")
         .actor(user.id)

@@ -27,7 +27,7 @@ Erreurs : `{ "code": "…", "message": "…" }` (+ champs selon le code, ex.
 `manifest_conflict`, `manifest_too_large`, `attachments_disabled`, `attachment_too_large`,
 `attachment_exists`, `attachment_complete`, `attachment_incomplete`, `send_complete`,
 `send_incomplete`, `passkeys_disabled`, `invalid_challenge`, `invalid_passkey`,
-`passkey_exists`, `too_many_passkeys`, `security_key_only`, `no_security_key`, `item_exists`, `import_closed`, `import_too_large`, `invalid_*`, `internal`.
+`passkey_exists`, `too_many_passkeys`, `security_key_only`, `no_security_key`, `security_key_required`, `last_security_key`, `item_exists`, `import_closed`, `import_too_large`, `invalid_*`, `internal`.
 
 Partout : `403 ip_not_allowed` si l'adresse du client n'est pas dans
 `GUIVAULT_ALLOWED_IPS` (sauf `GET /health`).
@@ -50,8 +50,8 @@ Partout : `403 ip_not_allowed` si l'adresse du client n'est pas dans
 |---|---|
 | `POST /auth/prelogin` | `{ email }` → `{ kdf, kdf_salt }` (déterministe même pour un inconnu) |
 | `POST /auth/register` | matériel de compte + `personal_vault` → `201` `LoginResponse`. Hors `open` : adresse de `GUIVAULT_ALLOWED_EMAILS`, inscription ouverte par un administrateur (consommée), ou — en `invite_only` — invitation de vault en attente ; sinon `403 invitation_required` (ou `forbidden` en `closed`) |
-| `POST /auth/login` | `{ email, auth_key, device_name? }` → `200` `LoginResponse` (`access_token`, `refresh_token`, `user`, `protected_user_key`, `protected_private_key`) — ou `202` `TotpChallenge { totp_token }` si le compte a un second facteur ; `403 account_disabled` si un administrateur l'a désactivé (dit seulement avec le bon mot de passe) |
-| `POST /auth/totp/verify` | `{ totp_token, code }` → `LoginResponse` (code à 6 chiffres ou code de récupération ; 5 essais, 5 min) |
+| `POST /auth/login` | `{ email, auth_key, device_name? }` → `200` `LoginResponse` (`access_token`, `refresh_token`, `user`, `protected_user_key`, `protected_private_key`) — ou `202` `TotpChallenge { totp_token, webauthn, security_key_required }` si le compte a un second facteur ; `403 account_disabled` si un administrateur l'a désactivé (dit seulement avec le bon mot de passe) |
+| `POST /auth/totp/verify` | `{ totp_token, code }` → `LoginResponse` (code à 6 chiffres ou code de récupération ; 5 essais, 5 min). Si le compte exige sa clé de sécurité (`TotpChallenge.security_key_required`), le code à 6 chiffres est refusé sans être vérifié (`403 security_key_required`, l'essai compte) ; un code de récupération passe |
 | `POST /auth/2fa/webauthn/start` | `{ totp_token }` → `SecondFactorOptions { challenge_id, challenge, rp_id, allow }` : le défi d'une **clé de sécurité** à la place du code (après le `202` de `/auth/login`, dont le `TotpChallenge` porte `webauthn: true` si le compte a des clés ou passkeys) ; `allow` : leurs identifiants. `401 challenge_expired`, `409 no_security_key`, `403 passkeys_disabled` |
 | `POST /auth/2fa/webauthn` | `{ totp_token, challenge_id, credential_id, client_data_json, authenticator_data, signature }` → `LoginResponse`. Une clé de sécurité ou une passkey **du compte**, signature vérifiée (site, origine, défi à usage unique, utilisateur vérifié, compteur) ; ses essais se comptent avec ceux du code (5). `401 invalid_code`, `400 invalid_challenge` |
 | `POST /auth/refresh` | `{ refresh_token }` → `TokenPair` (rotation) |
@@ -68,7 +68,8 @@ Partout : `403 ip_not_allowed` si l'adresse du client n'est pas dans
 | `POST /auth/password` | `ChangePasswordRequest` → `204`, autres sessions révoquées |
 | `GET /auth/sessions` | `[Session]` |
 | `DELETE /auth/sessions/{id}` | révoque |
-| `GET /auth/totp` | `{ enabled }` |
+| `GET /auth/totp` | `{ enabled, security_key_required }` |
+| `PUT /auth/totp/security-key` | `{ required, auth_key }` → `204`. Exiger la clé de sécurité au second facteur, ou ne plus l'exiger ; mot de passe maître vérifié (`401 invalid_credentials`). `409 totp_not_enabled`, `409 no_security_key` (ni clé ni passkey), `403 passkeys_disabled`. Audit `user.security_key_required` / `user.security_key_optional`, e-mail au titulaire |
 | `POST /auth/totp/setup` | → `{ secret, otpauth_url }` (en attente jusqu'à `enable`) |
 | `POST /auth/totp/enable` | `{ code }` → `{ recovery_codes }` (8, montrés une seule fois ; autres sessions révoquées) |
 | `POST /auth/totp/disable` | `{ code }` (TOTP ou récupération) → `204` |
@@ -92,7 +93,7 @@ Partout : `403 ip_not_allowed` si l'adresse du client n'est pas dans
 | `GET /auth/passkeys` | `[PasskeyInfo { id, name, created_at, last_used_at, login }]` — `login: false` : une clé de sécurité (second facteur seulement) |
 | `POST /auth/passkeys/register/start` | → `PasskeyRegistrationOptions { challenge_id, challenge, rp_id, rp_name, user_handle, user_name, exclude, prf_salt }` |
 | `POST /auth/passkeys` | `{ challenge_id, auth_key, name, credential_id, client_data_json, attestation_object, protected_user_key? }` → `201 PasskeyInfo`. Sans `protected_user_key` : une **clé de sécurité** (second facteur seulement), refusée tant que le TOTP n'est pas actif (`409 totp_required`) — elle part avec lui quand on le désactive. Le mot de passe maître (clé d'auth) est vérifié (`401 invalid_credentials`) ; la création WebAuthn aussi (`400 invalid_passkey` : défi, origine, site, utilisateur non vérifié, type de clé) ; `409 passkey_exists`, `409 too_many_passkeys` (20) |
-| `DELETE /auth/passkeys/{id}` | la retire (`404` si ce n'est pas la mienne) |
+| `DELETE /auth/passkeys/{id}` | la retire (`404` si ce n'est pas la mienne) ; `409 last_security_key` si c'est la dernière et que le compte exige sa clé (`PUT /auth/totp/security-key` d'abord) |
 
 ## Vaults
 

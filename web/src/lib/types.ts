@@ -189,6 +189,9 @@ export interface TotpChallenge {
   totp_token: string;
   /** Le compte a une clé de sécurité ou une passkey : elle peut remplacer le code. */
   webauthn?: boolean;
+  /** Le compte exige sa clé de sécurité : le code est refusé, un code de
+   * récupération passe. */
+  security_key_required?: boolean;
 }
 
 /** `POST /auth/2fa/webauthn/start`. */
