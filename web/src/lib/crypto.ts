@@ -104,8 +104,11 @@ export interface MasterKey {
 
 /** Argon2id puis les deux sous-clés HKDF. Asynchrone : Argon2 sur 64 MiB
  * prend une à deux secondes dans un navigateur, et la variante `Async` de
- * noble rend la main régulièrement pour ne pas figer l'interface. */
-export async function deriveMasterKey(password: string, salt: Uint8Array, params: KdfParams): Promise<MasterKey> {
+ * noble rend la main régulièrement pour ne pas figer l'interface.
+ * `keyFile` : les 32 octets du fichier clé d'un coffre local
+ * (`keyFile.ts`) — la stretched key vient alors de la clé maître **et**
+ * du fichier (`stretched_key_with_key_file` côté Rust). */
+export async function deriveMasterKey(password: string, salt: Uint8Array, params: KdfParams, keyFile?: Uint8Array | null): Promise<MasterKey> {
   requireSaneKdf(params);
   let master: Uint8Array;
   try {
@@ -119,7 +122,16 @@ export async function deriveMasterKey(password: string, salt: Uint8Array, params
     throw new CryptoError("kdf", `dérivation de clé impossible : ${e instanceof Error ? e.message : e}`);
   }
   const expand = (info: string) => hkdf(sha256, master, undefined, utf8.encode(info), KEY_LEN);
-  const out = { stretchedKey: expand("guivault/v1/enc"), authKey: expand("guivault/v1/auth") };
+  let stretchedKey: Uint8Array;
+  if (keyFile) {
+    if (keyFile.length !== KEY_LEN) throw new CryptoError("format", "clé de fichier de taille inattendue");
+    const ikm = concat(master, keyFile);
+    stretchedKey = hkdf(sha256, ikm, undefined, utf8.encode("guivault/v1/enc+key-file"), KEY_LEN);
+    ikm.fill(0);
+  } else {
+    stretchedKey = expand("guivault/v1/enc");
+  }
+  const out = { stretchedKey, authKey: expand("guivault/v1/auth") };
   master.fill(0);
   return out;
 }
@@ -222,10 +234,12 @@ export interface UnlockedAccount {
   keypair: KeyPair;
 }
 
-export async function createAccount(password: string): Promise<{ material: AccountMaterial; account: UnlockedAccount }> {
+/** `keyFile` : un coffre local qui s'ouvre avec le mot de passe **et** ce
+ * fichier clé. */
+export async function createAccount(password: string, keyFile?: Uint8Array | null): Promise<{ material: AccountMaterial; account: UnlockedAccount }> {
   const kdf = DEFAULT_KDF;
   const kdfSalt = randomBytes(SALT_LEN);
-  const master = await deriveMasterKey(password, kdfSalt, kdf);
+  const master = await deriveMasterKey(password, kdfSalt, kdf, keyFile);
   const userKey = randomBytes(KEY_LEN);
   const keypair = generateKeyPair();
   const material: AccountMaterial = {
@@ -262,11 +276,12 @@ export interface RekeyMaterial {
   protectedUserKey: Uint8Array;
 }
 
-/** Changement de mot de passe : seule la user key est ré-enveloppée. */
-export async function rekeyAccount(account: UnlockedAccount, newPassword: string): Promise<RekeyMaterial> {
+/** Changement de mot de passe (ou de fichier clé, pour un coffre local) :
+ * seule la user key est ré-enveloppée. */
+export async function rekeyAccount(account: UnlockedAccount, newPassword: string, keyFile?: Uint8Array | null): Promise<RekeyMaterial> {
   const kdf = DEFAULT_KDF;
   const kdfSalt = randomBytes(SALT_LEN);
-  const master = await deriveMasterKey(newPassword, kdfSalt, kdf);
+  const master = await deriveMasterKey(newPassword, kdfSalt, kdf, keyFile);
   const out = { kdf, kdfSalt, authKey: master.authKey, protectedUserKey: seal(master.stretchedKey, account.userKey, AAD_USER_KEY) };
   master.stretchedKey.fill(0);
   return out;

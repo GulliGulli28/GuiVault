@@ -87,13 +87,15 @@ pub struct NewCoffre {
     pub personal: CreateVaultRequest,
 }
 
-/// Un nouveau mot de passe maître : seule l'enveloppe de la user key change
-/// (`rekey_account`).
+/// Un nouveau mot de passe maître, ou un fichier clé ajouté, changé ou
+/// retiré : seule l'enveloppe de la user key change (`rekey_account_with`).
+/// `key_file` dit si la nouvelle enveloppe demande un fichier clé.
 #[derive(Debug, Clone)]
 pub struct PasswordChange {
     pub kdf: KdfParams,
     pub kdf_salt: Vec<u8>,
     pub protected_user_key: Vec<u8>,
+    pub key_file: bool,
 }
 
 impl From<&RekeyMaterial> for PasswordChange {
@@ -102,6 +104,7 @@ impl From<&RekeyMaterial> for PasswordChange {
             kdf: r.kdf,
             kdf_salt: r.kdf_salt.clone(),
             protected_user_key: r.protected_user_key.clone(),
+            key_file: false,
         }
     }
 }
@@ -152,7 +155,7 @@ impl LocalVault {
         }
         let now = Utc::now();
         let coffre = Coffre {
-            format: FORMAT,
+            format: new.account.format(),
             id: Uuid::new_v4(),
             created_at: now,
             account: new.account,
@@ -221,6 +224,7 @@ impl LocalVault {
             c.account.kdf = change.kdf;
             c.account.kdf_salt = change.kdf_salt;
             c.account.protected_user_key = change.protected_user_key;
+            c.account.key_file = change.key_file;
             Ok(())
         })
     }

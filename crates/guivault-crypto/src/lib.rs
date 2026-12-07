@@ -62,6 +62,8 @@ pub use attachment::{
     ATTACHMENT_CHUNK, ATTACHMENT_CHUNK_OVERHEAD, attachment_chunk_count, attachment_sealed_size, open_attachment,
     open_attachment_chunk, seal_attachment, seal_attachment_chunk,
 };
+pub mod key_file;
+pub use key_file::{generate_key_file, key_file_key};
 pub mod manifest;
 pub use manifest::{
     MANIFEST_ID, MANIFEST_TYPE, Manifest, ManifestProblem, Verified, item_digest, open_manifest, seal_manifest,
@@ -88,6 +90,8 @@ pub enum CryptoError {
     Encrypt,
     #[error("hash de mot de passe invalide")]
     PasswordHash,
+    #[error("fichier clé illisible : {0}")]
+    KeyFile(String),
 }
 
 // ─── Aléa ────────────────────────────────────────────────────────────────────
@@ -227,6 +231,10 @@ impl KdfParams {
     }
 }
 
+/// Le contexte HKDF de la clé qui ouvre la *user key* d'un coffre à fichier
+/// clé.
+const KEY_FILE_CONTEXT: &[u8] = b"guivault/v1/enc+key-file";
+
 /// La clé maître : jamais utilisée directement, seulement via ses deux
 /// sous-clés HKDF.
 #[derive(Zeroize, ZeroizeOnDrop)]
@@ -261,6 +269,28 @@ impl MasterKey {
     /// Clé qui enveloppe la *user key*. Ne quitte jamais le client.
     pub fn stretched_key(&self) -> SymmetricKey {
         SymmetricKey(self.expand(b"guivault/v1/enc"))
+    }
+
+    /// Celle d'un coffre local à fichier clé (`key_file`) : la clé maître et
+    /// les 32 octets du fichier, ensemble — l'un sans l'autre n'ouvre rien.
+    pub fn stretched_key_with_key_file(&self, key_file: &[u8; KEY_LEN]) -> SymmetricKey {
+        let mut ikm = [0u8; 2 * KEY_LEN];
+        ikm[..KEY_LEN].copy_from_slice(&self.0);
+        ikm[KEY_LEN..].copy_from_slice(key_file);
+        let hk = Hkdf::<Sha256>::new(None, &ikm);
+        ikm.zeroize();
+        let mut out = [0u8; KEY_LEN];
+        hk.expand(KEY_FILE_CONTEXT, &mut out)
+            .expect("32 octets est une longueur HKDF valide");
+        SymmetricKey(out)
+    }
+
+    /// `stretched_key`, ou celle à fichier clé s'il y en a un.
+    pub fn stretched_key_for(&self, key_file: Option<&[u8; KEY_LEN]>) -> SymmetricKey {
+        match key_file {
+            Some(k) => self.stretched_key_with_key_file(k),
+            None => self.stretched_key(),
+        }
     }
 
     /// Preuve de possession envoyée au serveur à la place du mot de passe.
@@ -399,13 +429,22 @@ const AAD_PRIVATE_KEY: &[u8] = b"guivault/v1/private-key";
 /// maître. Retourne aussi le compte déverrouillé pour enchaîner sans
 /// re-dériver.
 pub fn create_account(password: &str) -> Result<(AccountMaterial, UnlockedAccount), CryptoError> {
+    create_account_with(password, None)
+}
+
+/// `create_account`, la *user key* enveloppée sous le mot de passe **et** un
+/// fichier clé (coffre local, `key_file::key_file_key`).
+pub fn create_account_with(
+    password: &str,
+    key_file: Option<&[u8; KEY_LEN]>,
+) -> Result<(AccountMaterial, UnlockedAccount), CryptoError> {
     let kdf = KdfParams::default();
     let salt = random_salt();
     let master = MasterKey::derive(password, &salt, kdf)?;
     let user_key = SymmetricKey::random();
     let keypair = KeyPair::generate();
 
-    let protected_user_key = seal(&master.stretched_key(), user_key.as_bytes(), AAD_USER_KEY)?;
+    let protected_user_key = seal(&master.stretched_key_for(key_file), user_key.as_bytes(), AAD_USER_KEY)?;
     let protected_private_key = seal(&user_key, &keypair.private.to_bytes(), AAD_PRIVATE_KEY)?;
 
     let material = AccountMaterial {
@@ -462,6 +501,16 @@ pub struct RekeyMaterial {
 }
 
 pub fn rekey_account(account: &UnlockedAccount, new_password: &str) -> Result<RekeyMaterial, CryptoError> {
+    rekey_account_with(account, new_password, None)
+}
+
+/// `rekey_account` avec (ou sans) fichier clé : ajouter, changer ou retirer
+/// le fichier clé d'un coffre local, c'est ré-envelopper la *user key*.
+pub fn rekey_account_with(
+    account: &UnlockedAccount,
+    new_password: &str,
+    key_file: Option<&[u8; KEY_LEN]>,
+) -> Result<RekeyMaterial, CryptoError> {
     let kdf = KdfParams::default();
     let salt = random_salt();
     let master = MasterKey::derive(new_password, &salt, kdf)?;
@@ -469,7 +518,11 @@ pub fn rekey_account(account: &UnlockedAccount, new_password: &str) -> Result<Re
         kdf,
         kdf_salt: salt.to_vec(),
         auth_key: master.auth_key().as_bytes().to_vec(),
-        protected_user_key: seal(&master.stretched_key(), account.user_key.as_bytes(), AAD_USER_KEY)?,
+        protected_user_key: seal(
+            &master.stretched_key_for(key_file),
+            account.user_key.as_bytes(),
+            AAD_USER_KEY,
+        )?,
     })
 }
 
@@ -940,6 +993,33 @@ pub fn open_send_chunk(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_file_account_needs_both() {
+        let kf = [0x5au8; KEY_LEN];
+        let (m, account) = create_account_with("mot de passe", Some(&kf)).unwrap();
+        let master = MasterKey::derive("mot de passe", &m.kdf_salt, m.kdf).unwrap();
+        assert!(unlock_account(&master.stretched_key(), &m.protected_user_key, &m.protected_private_key).is_err());
+        assert!(
+            unlock_account(
+                &master.stretched_key_with_key_file(&[0x5bu8; KEY_LEN]),
+                &m.protected_user_key,
+                &m.protected_private_key
+            )
+            .is_err()
+        );
+        let opened = unlock_account(
+            &master.stretched_key_with_key_file(&kf),
+            &m.protected_user_key,
+            &m.protected_private_key,
+        )
+        .unwrap();
+        assert_eq!(opened.user_key.as_bytes(), account.user_key.as_bytes());
+        // Retirer le fichier clé : le mot de passe seul suffit de nouveau.
+        let r = rekey_account_with(&account, "mot de passe", None).unwrap();
+        let master = MasterKey::derive("mot de passe", &r.kdf_salt, r.kdf).unwrap();
+        assert!(unlock_account(&master.stretched_key(), &r.protected_user_key, &m.protected_private_key).is_ok());
+    }
 
     // Paramètres légers : les tests ne mesurent pas la résistance à la force
     // brute, ils vérifient la mécanique.

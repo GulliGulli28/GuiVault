@@ -146,6 +146,25 @@ export function coffreFileBridge(): CoffreFileBridge | null {
   return coffreFiles;
 }
 
+/** Enregistrer un fichier clé qu'on vient de créer (`keyFile.ts`) : la boîte
+ * « Enregistrer sous » du système, puis l'écriture par l'app
+ * (`key_file_save`). Bureau seulement : ailleurs, on choisit un fichier
+ * existant. */
+export interface KeyFileBridge {
+  /** Rend le nom du fichier écrit, ou `null` si on annule. */
+  save(defaultName: string, bytes: Uint8Array): Promise<string | null>;
+}
+
+let keyFiles: KeyFileBridge | null = null;
+
+export function setKeyFileBridge(b: KeyFileBridge | null) {
+  keyFiles = b;
+}
+
+export function keyFileBridge(): KeyFileBridge | null {
+  return keyFiles;
+}
+
 /** Les coffres locaux vus d'une autre session (`transfer.ts`) : copier un
  * compte dans un coffre, un coffre vers un serveur. */
 export interface CoffreBridge {

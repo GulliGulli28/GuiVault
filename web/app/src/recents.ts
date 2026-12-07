@@ -47,3 +47,27 @@ export function rememberServer(url: string) {
 }
 
 export { coffreName } from "../../src/lib/localHost";
+
+/** Les coffres qui demandent un fichier clé (ce que dit leur `coffre.json`,
+ * rien de secret) : l'écran de déverrouillage montre tout de suite où le
+ * choisir. */
+const KEY_FILES = "guivault.app.keyFileCoffres";
+
+export function needsKeyFile(path: string): boolean {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(KEY_FILES) ?? "[]");
+    return Array.isArray(raw) && raw.includes(path);
+  } catch {
+    return false;
+  }
+}
+
+export function rememberKeyFile(path: string, needed: boolean) {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(KEY_FILES) ?? "[]");
+    const list = Array.isArray(raw) ? raw.filter((p): p is string => typeof p === "string" && p !== path) : [];
+    localStorage.setItem(KEY_FILES, JSON.stringify(needed ? [path, ...list].slice(0, 50) : list));
+  } catch {
+    // stockage indisponible : le champ viendra après un premier refus
+  }
+}

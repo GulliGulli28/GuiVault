@@ -22,9 +22,16 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
-/// Version du format de `coffre.json`. Un coffre d'un format plus récent est
-/// refusé (`local_format_unsupported`) plutôt que réécrit à moitié compris.
-pub const FORMAT: u32 = 1;
+/// Le format de `coffre.json` le plus récent que cette version lit. Un
+/// coffre d'un format plus récent est refusé (`local_format_unsupported`)
+/// plutôt que réécrit à moitié compris.
+///
+/// - 1 : le coffre de départ ;
+/// - 2 : un coffre à fichier clé (`LocalAccount::key_file`) — écrit au
+///   format 2 pour qu'une version qui ne sait pas mêler le fichier à la clé
+///   maître dise « mettre l'app à jour » plutôt que « mot de passe
+///   incorrect ». Sans fichier clé, un coffre s'écrit toujours au format 1.
+pub const FORMAT: u32 = 2;
 pub const FILE_NAME: &str = "coffre.json";
 pub(crate) const LOCK_NAME: &str = ".lock";
 const ATTACHMENTS_DIR: &str = "attachments";
@@ -45,6 +52,18 @@ pub struct LocalAccount {
     /// Clé privée X25519 enveloppée sous la *user key*.
     #[serde(with = "b64")]
     pub protected_private_key: Vec<u8>,
+    /// La *user key* s'ouvre avec le mot de passe **et** un fichier clé
+    /// (`guivault_crypto::key_file`) : rien du fichier n'est gardé ici, ce
+    /// drapeau dit seulement au client de le demander.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub key_file: bool,
+}
+
+impl LocalAccount {
+    /// Le format de `coffre.json` qu'il faut pour ce compte (`FORMAT`).
+    pub fn format(&self) -> u32 {
+        if self.key_file { 2 } else { 1 }
+    }
 }
 
 impl From<&AccountMaterial> for LocalAccount {
@@ -55,6 +74,7 @@ impl From<&AccountMaterial> for LocalAccount {
             protected_user_key: m.protected_user_key.clone(),
             public_key: m.public_key.clone(),
             protected_private_key: m.protected_private_key.clone(),
+            key_file: false,
         }
     }
 }
@@ -348,8 +368,14 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Le `format` écrit suit le compte : ajouter un fichier clé passe le coffre
+/// au format 2, le retirer le rend au 1.
 pub(crate) fn save(dir: &Path, coffre: &Coffre) -> Result<()> {
-    let bytes = serde_json::to_vec(coffre).map_err(|e| Error::new(500, "local_io", e.to_string()))?;
+    let mut coffre = std::borrow::Cow::Borrowed(coffre);
+    if coffre.format != coffre.account.format() {
+        coffre.to_mut().format = coffre.account.format();
+    }
+    let bytes = serde_json::to_vec(&*coffre).map_err(|e| Error::new(500, "local_io", e.to_string()))?;
     write_atomic(&coffre_path(dir), &bytes)
 }
 

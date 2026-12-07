@@ -13,7 +13,7 @@
  * oublié au verrouillage (`forgetUnlocked`). */
 import { fromBase64 } from "./bytes";
 import * as c from "./crypto";
-import { payloadEntity, type SessionState } from "./session";
+import { openLocalKeyFile, payloadEntity, type SessionState } from "./session";
 import type { Payload } from "./types";
 
 /** Le temps pendant lequel un élément déverrouillé le reste. */
@@ -43,11 +43,14 @@ export function forgetUnlocked() {
 }
 
 /** `ok`, `wrong`, ou `unavailable` : la session n'a pas le compte enveloppé
- * (ouverte par passkey) et ne peut pas vérifier un mot de passe. */
+ * (ouverte par passkey), ou pas le fichier clé d'un coffre local qui en a
+ * un (ouvert par biométrie), et ne peut pas vérifier un mot de passe. */
 export async function verifyMasterPassword(state: SessionState, password: string): Promise<"ok" | "wrong" | "unavailable"> {
   const blobs = state.blobs;
   if (!blobs) return "unavailable";
-  const master = await c.deriveMasterKey(password, fromBase64(blobs.kdf_salt), blobs.kdf);
+  const keyFile = blobs.key_file ? openLocalKeyFile() : null;
+  if (blobs.key_file && !keyFile) return "unavailable";
+  const master = await c.deriveMasterKey(password, fromBase64(blobs.kdf_salt), blobs.kdf, keyFile);
   try {
     const account = c.unlockAccount(master.stretchedKey, fromBase64(blobs.protected_user_key), fromBase64(blobs.protected_private_key));
     const same = account.userKey.length === state.account.userKey.length && account.userKey.every((b, i) => b === state.account.userKey[i]);

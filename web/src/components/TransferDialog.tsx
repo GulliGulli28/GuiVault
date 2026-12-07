@@ -9,6 +9,8 @@ import { coffreName } from "../lib/localHost";
 import { coffreBridge } from "../lib/platform";
 import { connectAccount, copyToCoffre, copyToNewCoffre, copyVaults, createAccountFrom, transferVaults, type AccountDestination, type TransferProgress, type VaultReport } from "../lib/transfer";
 import { Modal, PasswordInput } from "./ui";
+import { KeyFileField } from "./KeyFileField";
+import { KeyFileNeeded } from "../lib/session";
 import { t, plural } from "../lib/i18n";
 
 type Phase = "form" | "totp" | "running" | "done";
@@ -23,6 +25,9 @@ export function TransferDialog({ ctx, onClose }: { ctx: PageContext; onClose: ()
   const [url, setUrl] = useState(() => bridge?.lastServer() ?? "");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // Un coffre existant à fichier clé : le champ vient après un premier refus.
+  const [keyFile, setKeyFile] = useState<Uint8Array | null>(null);
+  const [askKeyFile, setAskKeyFile] = useState(false);
   const [path, setPath] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [verify, setVerify] = useState<((code: string) => Promise<AccountDestination>) | null>(null);
@@ -57,6 +62,7 @@ export function TransferDialog({ ctx, onClose }: { ctx: PageContext; onClose: ()
       setReports(await work());
       setPhase("done");
     } catch (e) {
+      if (e instanceof KeyFileNeeded) setAskKeyFile(true);
       setError(errorMessage(e));
       setPhase("form");
     }
@@ -104,7 +110,7 @@ export function TransferDialog({ ctx, onClose }: { ctx: PageContext; onClose: ()
     await run(async () => {
       const res = mode === "new"
         ? await copyToNewCoffre(session, api, bridge.host, path, password, chosen(), setProgress)
-        : await copyToCoffre(api, bridge.host, path, password, t("Personnel ({0})", session.user.email), chosen(), setProgress);
+        : await copyToCoffre(api, bridge.host, path, password, t("Personnel ({0})", session.user.email), chosen(), setProgress, keyFile);
       bridge.remember(path);
       return res;
     });
@@ -195,6 +201,7 @@ export function TransferDialog({ ctx, onClose }: { ctx: PageContext; onClose: ()
         )}
         <label className="block"><span className="field-label">{passwordLabel(toServer, mode)}</span><PasswordInput value={password} onChange={setPassword} autoComplete="current-password" /></label>
         <p className="help-text">{passwordHelp(toServer, mode)}</p>
+        {askKeyFile && !toServer && mode === "existing" && <KeyFileField label={t("Fichier clé du coffre")} value={keyFile} onChange={setKeyFile} />}
 
         <fieldset className="space-y-1">
           <legend className="field-label">{t("Vaults à copier")}</legend>

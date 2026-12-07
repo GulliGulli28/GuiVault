@@ -1029,8 +1029,8 @@ fn gv_recovers_without_a_server() {
         recover::Source::detect(&coffre).unwrap(),
         recover::Source::Local(coffre.clone())
     );
-    assert!(recover::from_local(&coffre, "faux").is_err());
-    let rec = recover::from_local(&coffre, "coffre pw").unwrap();
+    assert!(recover::from_local(&coffre, "faux", None).is_err());
+    let rec = recover::from_local(&coffre, "coffre pw", None).unwrap();
     assert_eq!(rec.vaults[0].name, "Maison");
     assert_eq!(rec.vaults[0].items[0]["login"]["password"], "wifi-pass");
     assert_eq!(rec.vaults[0].files[0].data, b"le fichier");
@@ -1066,13 +1066,34 @@ fn gv_recovers_without_a_server() {
         recover::Source::detect(&archive).unwrap(),
         recover::Source::Archive(archive.clone())
     );
-    let rec = recover::from_archive(&archive, "coffre pw").unwrap();
+    let rec = recover::from_archive(&archive, "coffre pw", None).unwrap();
     assert_eq!(rec.vaults[0].items[0]["login"]["password"], "wifi-pass");
     assert_eq!(rec.vaults[0].files[0].data, b"le fichier");
     let trapped = dir.join("piege.zip");
     zip_of(&trapped, Some("../../evil.txt"));
-    let err = recover::from_archive(&trapped, "coffre pw").err().unwrap().to_string();
+    let err = recover::from_archive(&trapped, "coffre pw", None)
+        .err()
+        .unwrap()
+        .to_string();
     assert!(err.contains("sort de son dossier"), "{err}");
+
+    // Le même coffre, avec un fichier clé : rien sans lui, tout avec.
+    let key_file = gc::generate_key_file();
+    let rekey = gc::rekey_account_with(&account, "coffre pw", Some(&gc::key_file_key(&key_file).unwrap())).unwrap();
+    store
+        .change_password(guivault_local::PasswordChange {
+            key_file: true,
+            ..guivault_local::PasswordChange::from(&rekey)
+        })
+        .unwrap();
+    let err = recover::from_local(&coffre, "coffre pw", None)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(err.contains("--key-file"), "{err}");
+    assert!(recover::from_local(&coffre, "coffre pw", Some(b"un autre fichier")).is_err());
+    let rec = recover::from_local(&coffre, "coffre pw", Some(&key_file)).unwrap();
+    assert_eq!(rec.vaults[0].items[0]["login"]["password"], "wifi-pass");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

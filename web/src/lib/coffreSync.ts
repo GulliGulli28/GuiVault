@@ -230,10 +230,10 @@ export async function syncVaults(here: { api: End; account: UnlockedAccount; vau
 /** Ouvre la copie `path` dans le pair (avec **son** mot de passe maître, le
  * même s'il n'a pas changé depuis la copie), synchronise, la referme. La
  * session est à recharger ensuite. */
-export async function syncWithCopy(state: SessionState, here: End, peer: LocalHost, path: string, password: string): Promise<SyncReport[]> {
+export async function syncWithCopy(state: SessionState, here: End, peer: LocalHost, path: string, password: string, keyFile?: Uint8Array | null): Promise<SyncReport[]> {
   await localOpen(peer, path);
   try {
-    const { account, authKey } = await unlockWith(password, await localAccount(peer));
+    const { account, authKey } = await unlockWith(password, await localAccount(peer), keyFile);
     authKey.fill(0);
     try {
       const vaults = state.vaults.filter((v) => !v.emergency && canWrite(v.role)).map((v) => ({ id: v.id, kind: v.kind, name: v.name, key: v.key }));

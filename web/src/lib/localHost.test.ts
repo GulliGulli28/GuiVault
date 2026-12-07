@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError, isHttpTransport, setTransport, supports } from "./api";
 import { emptyPayload } from "./items";
 import { localAccount, localChangePassword, localTransport, type LocalHost, type LocalOp, type NewCoffre } from "./localHost";
-import { changeItem, changePassword, closeLocal, createLocal, loadItems, openLocal, payloadEntity, putPayload } from "./session";
+import { changeItem, changePassword, closeLocal, createLocal, KeyFileNeeded, loadItems, openLocal, payloadEntity, putPayload, setLocalKeyFile } from "./session";
+import { generateKeyFile, keyFileKey } from "./keyFile";
+import { verifyMasterPassword } from "./reprompt";
 import type { Item, Payload, Vault } from "./types";
 
 beforeEach(() => {
@@ -235,4 +237,34 @@ describe("une session sur un coffre local", () => {
     await expect(openLocal(host, "/tmp/c", "ancien")).rejects.toThrowError("Mot de passe maître incorrect.");
     await openLocal(host, "/tmp/c", "nouveau");
   }, 120_000);
+
+  it("avec un fichier clé : il faut les deux, et on peut le changer ou le retirer", async () => {
+    const { host, raw } = memoryHost();
+    const kf = keyFileKey(generateKeyFile());
+    let state = await createLocal(host, "/tmp/k", "mot de passe", kf);
+    expect(raw()!.account.key_file).toBe(true);
+    expect(state.blobs?.key_file).toBe(true);
+    expect(await verifyMasterPassword(state, "mot de passe")).toBe("ok");
+    expect(await verifyMasterPassword(state, "faux")).toBe("wrong");
+    // Le mot de passe change, le fichier reste.
+    await changePassword(state, "mot de passe", "nouveau");
+    await closeLocal();
+    await expect(openLocal(host, "/tmp/k", "nouveau")).rejects.toBeInstanceOf(KeyFileNeeded);
+    await expect(openLocal(host, "/tmp/k", "nouveau", keyFileKey(generateKeyFile()))).rejects.toThrowError("Mot de passe ou fichier clé incorrect.");
+    state = await openLocal(host, "/tmp/k", "nouveau", kf);
+    // Un autre fichier, puis plus de fichier du tout.
+    const other = keyFileKey(new TextEncoder().encode("une photo de vacances"));
+    await expect(setLocalKeyFile(state, "faux", other)).rejects.toThrowError("Mot de passe ou fichier clé incorrect.");
+    await setLocalKeyFile(state, "nouveau", other);
+    await closeLocal();
+    await expect(openLocal(host, "/tmp/k", "nouveau", kf)).rejects.toThrowError("Mot de passe ou fichier clé incorrect.");
+    state = await openLocal(host, "/tmp/k", "nouveau", other);
+    await setLocalKeyFile(state, "nouveau", null);
+    expect(raw()!.account.key_file).toBe(false);
+    expect(state.blobs?.key_file).toBeUndefined();
+    await closeLocal();
+    await expect(openLocal(host, "/tmp/k", "nouveau", other)).rejects.toThrowError("pas de fichier clé");
+    await openLocal(host, "/tmp/k", "nouveau");
+    await closeLocal();
+  }, 240_000);
 });

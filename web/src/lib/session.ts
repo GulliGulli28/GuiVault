@@ -78,6 +78,8 @@ export interface AccountBlobs {
   kdf_salt: string;
   protected_user_key: string;
   protected_private_key: string;
+  /** Coffre local à fichier clé : la user key ne s'ouvre qu'avec lui. */
+  key_file?: boolean;
 }
 
 /** Un item déchiffré — ou pas : un item illisible (clé d'un autre âge,
@@ -304,11 +306,53 @@ export async function changePassword(state: SessionState, current: string, next:
 /** L'hôte du coffre local ouvert, s'il y en a un. */
 let localHost: LocalHost | null = null;
 
+/** Les 32 octets du fichier clé du coffre local ouvert, s'il en a un et
+ * qu'il a été ouvert avec : gardés le temps de la session (jamais
+ * persistés), pour vérifier le mot de passe (`reprompt.ts`) et le changer
+ * sans redemander le fichier. La user key, elle aussi en mémoire, en dit
+ * déjà plus. */
+let localKeyFile: Uint8Array | null = null;
+
+export function openLocalKeyFile(): Uint8Array | null {
+  return localKeyFile;
+}
+
+/** Ce coffre s'ouvre avec le mot de passe **et** son fichier clé, qui n'a
+ * pas été donné : l'interface montre alors où le choisir. */
+export class KeyFileNeeded extends Error {
+  constructor() {
+    super(t("Ce coffre s'ouvre avec le mot de passe et son fichier clé."));
+  }
+}
+
+/** Le mot de passe (et le fichier clé s'il en faut un) ouvrent-ils ce
+ * compte enveloppé ? Le fichier se vérifie d'abord : sans lui, inutile de
+ * dériver. */
+async function unlockLocalAccount(password: string, a: AccountBlobs, keyFile: Uint8Array | null | undefined, wrong: string): Promise<UnlockedAccount> {
+  if (a.key_file && !keyFile) throw new KeyFileNeeded();
+  if (!a.key_file && keyFile) throw new Error(t("Ce coffre n'a pas de fichier clé : retirez-le."));
+  const master = await c.deriveMasterKey(password, unb64(a.kdf_salt), a.kdf, keyFile);
+  master.authKey.fill(0);
+  try {
+    return c.unlockAccount(master.stretchedKey, unb64(a.protected_user_key), unb64(a.protected_private_key));
+  } catch {
+    throw new Error(keyFile ? t("Mot de passe ou fichier clé incorrect.") : wrong);
+  } finally {
+    master.stretchedKey.fill(0);
+  }
+}
+
+function blobsOf(a: AccountBlobs): AccountBlobs {
+  return { kdf: a.kdf, kdf_salt: a.kdf_salt, protected_user_key: a.protected_user_key, protected_private_key: a.protected_private_key, ...(a.key_file ? { key_file: true } : {}) };
+}
+
 /** Crée un coffre local dans `path` et l'ouvre : le même compte qu'à
  * l'inscription (`createAccount`) moins la clé d'auth, et un vault
- * personnel — tout chiffré ici, l'hôte ne garde que des blobs. */
-export async function createLocal(host: LocalHost, path: string, password: string): Promise<SessionState> {
-  const { material, account } = await c.createAccount(password);
+ * personnel — tout chiffré ici, l'hôte ne garde que des blobs.
+ * `keyFile` : les 32 octets d'un fichier clé (`keyFileKey`), à donner
+ * ensuite à chaque ouverture avec le mot de passe. */
+export async function createLocal(host: LocalHost, path: string, password: string, keyFile?: Uint8Array | null): Promise<SessionState> {
+  const { material, account } = await c.createAccount(password, keyFile);
   material.authKey.fill(0);
   const vaultId = uuid();
   const vaultKey = randomBytes(c.KEY_LEN);
@@ -317,6 +361,7 @@ export async function createLocal(host: LocalHost, path: string, password: strin
     kdf_salt: b64(material.kdfSalt),
     protected_user_key: b64(material.protectedUserKey),
     protected_private_key: b64(material.protectedPrivateKey),
+    ...(keyFile ? { key_file: true } : {}),
   };
   await localCreate(host, path, {
     account: { ...blobs, public_key: b64(material.publicKey) },
@@ -327,28 +372,18 @@ export async function createLocal(host: LocalHost, path: string, password: strin
     },
   });
   vaultKey.fill(0);
-  return startLocal(host, path, account, blobs);
+  return startLocal(host, path, account, blobs, keyFile);
 }
 
 /** Ouvre le coffre local de `path` avec le mot de passe maître : la même
  * dérivation que la connexion (plancher Argon2id compris), sur le compte
  * enveloppé que garde le dossier. */
-export async function openLocal(host: LocalHost, path: string, password: string): Promise<SessionState> {
+export async function openLocal(host: LocalHost, path: string, password: string, keyFile?: Uint8Array | null): Promise<SessionState> {
   await localOpen(host, path);
   try {
     const a = await localAccount(host);
-    const master = await c.deriveMasterKey(password, unb64(a.kdf_salt), a.kdf);
-    master.authKey.fill(0);
-    let account: UnlockedAccount;
-    try {
-      account = c.unlockAccount(master.stretchedKey, unb64(a.protected_user_key), unb64(a.protected_private_key));
-    } catch {
-      throw new Error(t("Mot de passe maître incorrect."));
-    } finally {
-      master.stretchedKey.fill(0);
-    }
-    const blobs: AccountBlobs = { kdf: a.kdf, kdf_salt: a.kdf_salt, protected_user_key: a.protected_user_key, protected_private_key: a.protected_private_key };
-    return await startLocal(host, path, account, blobs);
+    const account = await unlockLocalAccount(password, a, keyFile, t("Mot de passe maître incorrect."));
+    return await startLocal(host, path, account, blobsOf(a), keyFile);
   } catch (e) {
     await host.close().catch(() => {});
     throw e;
@@ -368,8 +403,7 @@ export async function openLocalWithUserKey(host: LocalHost, path: string, userKe
     } catch {
       throw new Error(t("Cette clé n'ouvre plus ce coffre : utilisez le mot de passe maître."));
     }
-    const blobs: AccountBlobs = { kdf: a.kdf, kdf_salt: a.kdf_salt, protected_user_key: a.protected_user_key, protected_private_key: a.protected_private_key };
-    return await startLocal(host, path, account, blobs);
+    return await startLocal(host, path, account, blobsOf(a));
   } catch (e) {
     await host.close().catch(() => {});
     throw e;
@@ -426,12 +460,13 @@ export function lockedTarget(): LockedTarget | null {
   return locked;
 }
 
-async function startLocal(host: LocalHost, path: string, account: UnlockedAccount, blobs: AccountBlobs): Promise<SessionState> {
+async function startLocal(host: LocalHost, path: string, account: UnlockedAccount, blobs: AccountBlobs, keyFile?: Uint8Array | null): Promise<SessionState> {
   setTransport(localTransport(host));
   localHost = host;
   try {
     const state = await openSession(await api.me(), account, blobs);
     state.local = { path };
+    localKeyFile = keyFile ? keyFile.slice() : null;
     return state;
   } catch (e) {
     await closeLocal().catch(() => {});
@@ -443,28 +478,45 @@ async function startLocal(host: LocalHost, path: string, account: UnlockedAccoun
 export async function closeLocal(): Promise<void> {
   const host = localHost;
   localHost = null;
+  localKeyFile?.fill(0);
+  localKeyFile = null;
   setTransport(null);
   await host?.close();
 }
 
-/** Comme face au serveur, l'ancien mot de passe est exigé — ici vérifié en
- * rouvrant la user key, faute de serveur à qui le prouver. */
+/** Le fichier clé, s'il y en a un, reste le même. */
 async function changeLocalPassword(host: LocalHost, state: SessionState, current: string, next: string) {
   const a = await localAccount(host);
-  const old = await c.deriveMasterKey(current, unb64(a.kdf_salt), a.kdf);
-  old.authKey.fill(0);
-  try {
-    c.unlockAccount(old.stretchedKey, unb64(a.protected_user_key), unb64(a.protected_private_key));
-  } catch {
-    throw new Error(t("Mot de passe actuel incorrect."));
-  } finally {
-    old.stretchedKey.fill(0);
-  }
-  const rekey = await c.rekeyAccount(state.account, next);
+  if (a.key_file && !localKeyFile) throw new Error(t("Rouvrez le coffre avec son fichier clé (pas par biométrie) pour changer le mot de passe."));
+  await rekeyLocal(host, state, a, current, next, localKeyFile);
+}
+
+/** Ajoute, change ou retire (`null`) le fichier clé du coffre local ouvert :
+ * le mot de passe ne change pas, la user key est ré-enveloppée.
+ * `currentKeyFile` : le fichier actuel, si la session ne l'a pas (ouverte
+ * par biométrie). */
+export async function setLocalKeyFile(state: SessionState, password: string, keyFile: Uint8Array | null, currentKeyFile?: Uint8Array | null): Promise<void> {
+  if (!state.local || !localHost) throw new Error(t("Seul un coffre local a un fichier clé."));
+  const a = await localAccount(localHost);
+  await rekeyLocal(localHost, state, a, password, password, keyFile, localKeyFile ?? currentKeyFile);
+  localKeyFile?.fill(0);
+  localKeyFile = keyFile ? keyFile.slice() : null;
+}
+
+/** Comme face au serveur, l'ancien mot de passe est exigé — ici vérifié en
+ * rouvrant la user key, faute de serveur à qui le prouver. */
+async function rekeyLocal(host: LocalHost, state: SessionState, a: AccountBlobs, current: string, next: string, keyFile: Uint8Array | null, currentKeyFile: Uint8Array | null = keyFile) {
+  const old = await unlockLocalAccount(current, a, currentKeyFile, t("Mot de passe actuel incorrect."));
+  old.userKey.fill(0);
+  old.keypair.privateKey.fill(0);
+  const rekey = await c.rekeyAccount(state.account, next, keyFile);
   rekey.authKey.fill(0);
-  const req = { kdf: rekey.kdf, kdf_salt: b64(rekey.kdfSalt), protected_user_key: b64(rekey.protectedUserKey) };
+  const req = { kdf: rekey.kdf, kdf_salt: b64(rekey.kdfSalt), protected_user_key: b64(rekey.protectedUserKey), key_file: !!keyFile };
   await localChangePassword(host, req);
-  if (state.blobs) state.blobs = { ...state.blobs, ...req };
+  if (state.blobs) {
+    const { key_file: _, ...rest } = state.blobs;
+    state.blobs = { ...rest, kdf: req.kdf, kdf_salt: req.kdf_salt, protected_user_key: req.protected_user_key, ...(keyFile ? { key_file: true } : {}) };
+  }
 }
 
 // ─── Vaults ─────────────────────────────────────────────────────────────────

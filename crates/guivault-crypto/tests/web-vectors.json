@@ -1,4 +1,18 @@
 {
+  "key_file": {
+    "file": "3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d227574662d38223f3e0a3c4b657946696c653e0a093c4d6574613e0a09093c56657273696f6e3e322e303c2f56657273696f6e3e0a093c2f4d6574613e0a093c4b65793e0a09093c4461746120486173683d224438374539303639223e0a09090945364633334633382032463332463336362036423131313046372034343531303032350a09090939463730303245352046424444324335372037313536354546442038314244313546450a09093c2f446174613e0a093c2f4b65793e0a3c2f4b657946696c653e0a",
+    "key": "e6f33f382f32f3666b1110f7445100259f7002e5fbdd2c5771565efd81bd15fe",
+    "password": "web → rust",
+    "kdf": {
+      "m_cost": 65536,
+      "t_cost": 3,
+      "p_cost": 1
+    },
+    "kdf_salt": "6b4daae08b1d532bb89e9b9e8d2e7bcc",
+    "protected_user_key": "01e61b535b14f4414986f48d9d6e35e670d62fd4da4531c51e6aa4efdc74dd6db74501efd701e6363b31a0bf2ba17cbe22e466411b70ef1d0146e89df9ba0163fb11d382d053961d51",
+    "protected_private_key": "01dc40f623d0dcf4b515a7c47aab95b3e034bbf8ffaec50b414820d2e4a6470313399b018cc95024b54ede17c2f776adde6f0429a60ec076a89e9e81d8bb395bfe85d8b109a43fd155",
+    "user_key": "ea59a4f085adc59ae158f765aa29c66936468a90d3446ee418c89e33e772f0ba"
+  },
   "kdf": {
     "password": "web → rust",
     "salt": "66656463626139383736353433323130",
@@ -14,68 +28,68 @@
     "key": "0505050505050505050505050505050505050505050505050505050505050505",
     "aad": "ctx-web",
     "plaintext": "from the browser",
-    "blob": "01761499f9b84b760ef3c0d59357596fa8ba5779a8311b14b20442771f3fe21e47f24b7cf8ba1bafb88db57f511866b29ec6a1d86f79ed5dbf"
+    "blob": "0131f33c46cfd0b54b89a058c6e0cf720e0b952a999bbf7e5602e507b9a88b42470f2c87621ff20154a0632263b27e9dd4a4bd6aebd5a30976"
   },
   "sealed_box": {
-    "private": "a2edf4887e093daa8a143fa109005693a452130dad1a3834ba03f4d1e765c8ea",
-    "public": "1104c1dd87f2d355ff54e5540b4f9c40465d51fed395466d9644110efa4aed78",
-    "fingerprint": "8579-506f-fe96-9039-3ca0-f4e0-d6c5-6f81",
+    "private": "da06819d71453e04253443cfc49e013d3a9cefb3bcb888ebe86a6d235e1464da",
+    "public": "d7bd6ab0d48df41b152a3db5d0d9d5e092f0dd765f28466b88faddb2061e2504",
+    "fingerprint": "85ca-928e-1fd9-c01c-4b8e-62a1-46a6-823d",
     "plaintext": "sealed by the browser",
-    "blob": "0126735494ffcf74e8e3000246646eaf8018047cfc5af952a6f247d9d32a93501adc28126812de8a1c13ca7ac5ad76018d300ddca9c5de037be584b457523ad0e4d4f43878bd"
+    "blob": "0169eb7cba2a647f126e60c56d766a1bb411d32737675af156ffd53e311ec7710bc7bb54b0804be6a76e4453db941704cee0220260001d34aa44d874b75ec71b931c187780d9"
   },
   "vault_envelope": {
-    "sender_public": "d188374acf8c41207ef331c73204b2140fd73e02fa95872200aca20e500ad405",
-    "recipient_private": "a2edf4887e093daa8a143fa109005693a452130dad1a3834ba03f4d1e765c8ea",
-    "vault_id": "37ed7cc1-05cd-4aa1-a031-acd8392e54e1",
+    "sender_public": "4fa083f645623401baea2dd025bc7eb46ee543eaac62a108653ecbab3b89614f",
+    "recipient_private": "da06819d71453e04253443cfc49e013d3a9cefb3bcb888ebe86a6d235e1464da",
+    "vault_id": "61413b08-fc33-4cb6-a3f0-c5fe323efff5",
     "vault_key": "0606060606060606060606060606060606060606060606060606060606060606",
-    "blob": "02d188374acf8c41207ef331c73204b2140fd73e02fa95872200aca20e500ad40501dbef4d68ed3e44689486479a3ac5786dc99c845ebe46d93e35d66d6c6839832643b5643b124283479b868fc700b0cfdcf444a98694c46bf043b6c65618fde13c4756c914d4adc341",
-    "emergency_blob": "02d188374acf8c41207ef331c73204b2140fd73e02fa95872200aca20e500ad4050103d104a2ff3b63108339ccff2b096f1a23649f2b0d9dcf324e23984d6eec9d5b940faf9e1910c77519a85b125f02d011586662246d3b590bd82424bb8d6314ac34b0b03902a6bbb8",
+    "blob": "024fa083f645623401baea2dd025bc7eb46ee543eaac62a108653ecbab3b89614f01a72f17128856b8d7ec4dc02af08c84c94b3f31b51b2022c1192928621ce1966f2eb4242f495daaf62c88e6fbd0a16ebac2be4d42b4fe6e3ae73889552ad66432790f97f9c8c31dac",
+    "emergency_blob": "024fa083f645623401baea2dd025bc7eb46ee543eaac62a108653ecbab3b89614f01c56c83c15d25db4caeb33416fff00f352233d16ef7e297f90484bc25fcba8d3ae7d9839a9747ef53f7600cac8e2fc8189c4937159a36dc2b2721d7e4091bb07429324762587a7833",
     "item_id": "cccccccc-dddd-4eee-8fff-000000000000",
-    "item_key_blob": "02d188374acf8c41207ef331c73204b2140fd73e02fa95872200aca20e500ad405012a054617f3f70261d9a9a5226c22565874836a25cdee8aed728d9215e22b52a291f501b44b0de80fc3bf3e2641c4c71664316147967a32fdc1ac7a89a4c6e8d66e49d979332f255f",
-    "emergency_item_key_blob": "02d188374acf8c41207ef331c73204b2140fd73e02fa95872200aca20e500ad40501fa2701ca27b7123705a599b24c95791f7c7760ab09d6127cbd6bd8cccb0bcac1096d1f87b4edda8d902d20e17d46fe03a75caa088b69759aa4e6d138e414752228ad77b5ae26455c"
+    "item_key_blob": "024fa083f645623401baea2dd025bc7eb46ee543eaac62a108653ecbab3b89614f0185b49c64634b21d08571d210e570deabb005146e1726e7e54f2c88227f901636ab175c6483acd3f32021ec23cade210e0725527d95368e9510c41b5c19fff72e2c15c0c775988036",
+    "emergency_item_key_blob": "024fa083f645623401baea2dd025bc7eb46ee543eaac62a108653ecbab3b89614f01cc03a04a58754ebcbd729fff4beaaa3c78826d3af6559eddc2f3f76c88579472654f025da6a64a1eb32e3401754abe18b2b50c9af20269a80f51d498c289a20d1cc3f99cb15389d8"
   },
   "send": {
-    "secret": "95e6afbc14c8dfd9f6507cfc67c0a248",
-    "id": "d6c72011-3509-4d5c-a0f5-451c54bae675",
+    "secret": "d1d1049fd6e82d1037940d55e8fd7a1a",
+    "id": "b8286541-07e3-4664-b775-58c08a5103bb",
     "plaintext": "partagé depuis le navigateur",
-    "access_hash": "07347d60c8b2c9222dfb7b6fe720ff0404adc370aed1ee365e6b78094d804336",
-    "blob": "017cae21ca4d7a024c4f551ed59e6503880c8a4b66806564efaa1d9654b794f2f3d82b938236e533af10c11ca233472927897b463589c2244696d058d2f50772e793db04fd90",
+    "access_hash": "17286d9c62444f3f1e4fdd4a53f2f81e91da05be2abc0088780ae20836133fba",
+    "blob": "014024974783ce1cdc7f3fd7efd1853bfaf159d1cfedbccea724ebe5303ce566aff6973b325b5f1ffd200e4e31776aa99fa7983962fd19c0c6adb71fd246e0255f921fa22706",
     "password": "lien du navigateur",
-    "password_salt": "23139186cf8ff661089cde1e39bfa62c",
+    "password_salt": "aa0cb22aebf4d695e61ec2af03398a73",
     "password_kdf": {
       "m_cost": 19456,
       "t_cost": 2,
       "p_cost": 1
     },
-    "locked_access_hash": "8f0328a0036f0ec8c8fe6fd6f6d80ffe30de99c24f14386d55e8c9ffb9a6d6e0",
-    "locked_blob": "01d9435bd5a0b96badbdc65cb5ab306cd147e4631ec7d387a1f5f7d644b6e19bd2c00c0b36433678752021ba5a07713861ac8bd42187a0439102c6d7399120aa706348711ffb",
+    "locked_access_hash": "7f85f62d252a25850ef531f14d69af2843bab7959fbc41c317a24ca0514314e9",
+    "locked_blob": "010ff09e41aa97f7138a9940152b693eb66fc877725d08abe20cc96f1ee9c42cce28af7e21846a64b1701c16ba5ed06b123187e4452188bdce67ed6d8783a99afafd633dbfc1",
     "owner_key": "0808080808080808080808080808080808080808080808080808080808080808",
     "owner_plaintext": "{\"name\":\"Clé\"}",
-    "owner_blob": "01908baacefa05b8f8351ee96c07ff5674456445222a67637e00e62649daeb3f76c390046534bed60dcc534a8c129e5ed400ba9789c77af3",
+    "owner_blob": "01236dc8ecc696e3883f1a11d81357eae06fbd0cc9d9e57b97ebc0063d846ff74e145fcfce74224d7e3033a0a10b4e1392cae32e3009ecae",
     "file_chunks": [
       {
         "index": 0,
         "last": false,
         "plaintext": "du navigateur",
-        "blob": "01a11398c71fd677fd7708181625d29717b614fe93645964b0913f03ff1354c9bf40fba92b613d7ab6302b65caa2901caefe9b859396"
+        "blob": "012748118a7a3780e4678ed32340eec42a4c46c1e9e55396a314be1d39e40bb09f8842a988a186535ecd0df89337c76b3335b6fe70f1"
       },
       {
         "index": 1,
         "last": true,
         "plaintext": "fin",
-        "blob": "014e33e88f6a75a89037365969e7431e2372c7b785e7f000da44949daf0bab25e777f1d2256ec897bcb66832"
+        "blob": "0125512f25dd9e61d8c18ae3eb229c7dc055b6adcdf9b21c60c45791236a528dadc5ca9504b960c71f0e6219"
       }
     ]
   },
   "item": {
     "vault_key": "0606060606060606060606060606060606060606060606060606060606060606",
-    "vault_id": "37ed7cc1-05cd-4aa1-a031-acd8392e54e1",
-    "item_id": "6c6c860a-11e5-4ea5-9420-b75e059138cb",
+    "vault_id": "61413b08-fc33-4cb6-a3f0-c5fe323efff5",
+    "item_id": "8656b044-d6e6-4598-9bef-fa6897ece4cc",
     "item_type": "snippet",
     "plaintext": "{\"kind\":\"snippet\"}",
-    "blob": "0152be3458a99e4b3ce4b3312ebc1056b59884b17c444496308a5a4cccbd4a95b452235a571fe0ff898fcb5a03525dbb8a10fac4bdf00baa018b8e",
+    "blob": "01fa97d7f61462b31ec051a56dae0b1f2f11b482e3724fffee19f789dbd3d8f9b89c378438333c0455efe7a93efc5fcb62f6c3b04018f5d5f3da4d",
     "name": "Équipe réseau",
-    "name_blob": "011f72eddffe2a5502b975ed805e04f436694f0de1070861190b743620c840100640f0e67360f9a26ea7ebb888984054d701c1d841c4a2a0"
+    "name_blob": "01c28eff954d4c6b3f1c9fa1a671d42869558e187895dc18801be1e318d6eef9bb4c18240f95d8b69b14dae05bd12c37640d234ad9bc7ef4"
   },
   "passkey": {
     "prf_salt": "b72069e23678841981a772a2dc9d149817e65105f61165f48c2078d336e28cf6",
@@ -83,42 +97,42 @@
     "key": "8e0e472cdc4f5adeda3aed4f57aeb9bd94e1d5c7f816d81a02ed61cb4cebc6ac",
     "credential_id": "62726f777365722d63726564656e7469616c",
     "user_key": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
-    "blob": "01a67a1d4a08132db99f679ba4e96d41b1c32383a65f5ef8c3f0e5210e3bc1e1834b60191d225a686206f71463ba2026b1bb9e47c59a2dc15b2adb698cc4744d5dcbe963bc6650a823"
+    "blob": "01e7dbc6c7f90ac0985e69f080705d46fee307f7e67c290ca4b1a3d46a7af811f674b6f3d1ab6a84236222d3aafa0ad6d42236b4cb55e4501b2b7ef0e791c5915b799db258e9af926d"
   },
   "attachment": {
     "key": "0505050505050505050505050505050505050505050505050505050505050505",
-    "id": "6c6c860a-11e5-4ea5-9420-b75e059138cb",
+    "id": "8656b044-d6e6-4598-9bef-fa6897ece4cc",
     "chunks": [
       {
         "index": 0,
         "last": false,
         "plaintext": "du navigateur",
-        "blob": "01f22d2803452645cc7f81fb7706eec3598b1263faf7e44838c229f46e176a2edea8e8e4e1bb0795861362545ab97671f939368a80b3"
+        "blob": "015548a9b84bf06673552019d357d0502694018de639e22e06d86ffb705db760d46b1e2f62a08ce0cbecb1662ff8a07000cf608270f2"
       },
       {
         "index": 1,
         "last": true,
         "plaintext": " — fin",
-        "blob": "01b67289222e5395a68d6519c66e2c0ff7b1b209cf643a5f7d34843ecc4365f27d9a50ae861acede80b4e02b7e80313eb9"
+        "blob": "01d5a5ec34eddc20f2e5ea376c6f53daec34b29c72b205dff1d4d59c41f30f9720505ec88467ab1cb4737ad7a430fea7a1"
       }
     ]
   },
   "export": {
     "password": "export du navigateur",
-    "document": "{\n  \"format\": \"guivault-export-encrypted\",\n  \"version\": 1,\n  \"kdf\": {\n    \"m_cost\": 65536,\n    \"t_cost\": 3,\n    \"p_cost\": 1\n  },\n  \"kdf_salt\": \"n9fLnVDpntetS0edm4wXmg==\",\n  \"blob\": \"ARyhyiWb2n0B4Js00N/3dbSWNdiipkG7sBeGEs/j4ExC2/e2TjxP76g+uWf/gXJZRDX01kNcvxFLrp126B+YlKrnFOn0q983A+v7bYS7IKK4d3Earqopv6W2npx8zhDU/3L3rnn9ZHPP2Bv5D5z0atLdJf0S9f40NndYBamSXkTZ0bBmdJ1KQ3G57NtZ8DVGKMaqDt0pU6D5Bms/SXeJc9BXsGspBV9T9fPw7tFtHEHUbtBRSXndavDl4+uuVpK9y1eGUhosNmuUDB3JD8wKqqkiiD5qF9tbW0FoylU9dbogHMBCXzesEOFg11hZDtbYH0hlPq662bnKF8GeGgQ7wL4HHKB7Hv0EZDPtp93JCgThL8R2Yku0gqyRdxAHnojuK/OFE2stq2mViyE591M0IlkNwBMsnymbyil5mv0wnxqrny3QEn69YvcS5VF5pt84aQTqaqrV+YK4iQQ1AQunmD4MfqElSyTEBGdIlAhTWu/sgN5zMb7f09/X/TLL+o7ZJHumMK+VBtfKjEpW2mleRl+UzthAZkj44/vlsU8HyiDgiKNACOYVLEV0FPvtYZqjrvmw0LIZ/yqn\"\n}"
+    "document": "{\n  \"format\": \"guivault-export-encrypted\",\n  \"version\": 1,\n  \"kdf\": {\n    \"m_cost\": 65536,\n    \"t_cost\": 3,\n    \"p_cost\": 1\n  },\n  \"kdf_salt\": \"o4utvMzpehpbtmGtPcrtyg==\",\n  \"blob\": \"AUNVmO0iW0KxSH3VYexAwDWFn4ML/LwyvbwJbjw4UHmYQGInq/MrRJh92GaoBKewwzK3T3Tjp+zRsVx9oeIuKDqnDSl2hPo1C0szS6D3B8ricnjaGYO2Tc96sMLyg43O1EmObLQ4EVM2hLcN/p6BoU8V4fuSGUtsh2wgBXI4VTWNZqp486HXXmYiGoH1eQsWwdSggTB/ie16ARtnrQ/4ngw+qeqsw8BDY2jPTx7Wy16/pdsx1543iJZhHa0ZQCOwqmSDMe/2Y27xIxPy5VMqfCMG2O8yRU1+dRCOHe+foqKgwLiKhQkjO2X/+q9BTc+Yxln1mRcZ75nKcW3Mr1CxsPjNlJoatgJUB3jW3D3tMr16q8/zop3AVDbQGn4qkZskQVTfLdcrNXTlVCxqVsHfJAsNRrGfJRxtic1iRT5YfaEvI+xwxEDwxACQ9VEAcH1kIIwKde0Rr1j1SG1A4ZezUIIJoAmeZLc7qQUlVydO5lezQR4Q3vKna6iY9okE1h5XUsB76K44Z8DImwumOE7UqGA0NJax0WyW1fEbPQdcPvFsv8aVj2S4fBqzX0Oln7OWgQ5A/QtLJPBA\"\n}"
   },
   "manifest": {
     "vault_key": "0606060606060606060606060606060606060606060606060606060606060606",
-    "vault_id": "37ed7cc1-05cd-4aa1-a031-acd8392e54e1",
+    "vault_id": "61413b08-fc33-4cb6-a3f0-c5fe323efff5",
     "counter": 7,
     "items": {
-      "6c6c860a-11e5-4ea5-9420-b75e059138cb": "QrnfMg8XHC9ApSDfTfEb4sXd4ibOQSoo_6Q-ZSwxOtw",
-      "cd405f78-ad3e-4f82-b374-1c00d6676513": "ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0"
+      "8656b044-d6e6-4598-9bef-fa6897ece4cc": "zi_EVVbHgp0Rj9l4_MidzmaN5HyGLqLdiDrn-_v3H7E",
+      "b187bc95-98ed-439d-a0ef-a87aec528523": "ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0"
     },
-    "blob": "01080b9a478c37922513b48b31073db0410ee34e6d49299bede246d39db27fb9ae3d2e595bfa6f0d33a804153f7a329b54c234d22bfcc317111c189911c04d178d50e8483dd2a3ad0a0ef29625d0eacaa8745446bea3967e8d22c0844f8329c3d199224e0c0f18e212293c337c76811c69055a0c8434539134913dbbe1d4ab1f60bbf18d8e363e5fa41a4912a0d184b1153aa9eefdf85137fc2c6eee5c374f4d386746305ac75e22c343cd51e2057c9dd7532f15105742e031d468014f74453ee5318288fb1950262f8b8f6601c4ebe9f430e6d089b3f21dd701fb7dcf1628e1d040e9ed0c14e9febe0bfdb180764785",
-    "item_id": "6c6c860a-11e5-4ea5-9420-b75e059138cb",
-    "item_blob": "0152be3458a99e4b3ce4b3312ebc1056b59884b17c444496308a5a4cccbd4a95b452235a571fe0ff898fcb5a03525dbb8a10fac4bdf00baa018b8e",
-    "other_id": "cd405f78-ad3e-4f82-b374-1c00d6676513",
+    "blob": "0130bafaca3179b93c1ed56807c9663881df54cf4c56f03cb44679802483610366c9f6a3362e36ac3468594a71a3e4e6a5d39df5265d1a123f0b92e9bc4697413af5954cdac4c516fa0e36620a9a5b1cb4a0537774419badc37800193f24b73a7dcd271e4725e4442b64fcaca7e6ef39432854c5f6ab9161b129ad4c3a84c4840c1a84dd5e99bd86c642315709a5b88000854cf37cff6e0e4352e528e70b1440ac219dc95988a7cb1066685f69d8bbfe9c6679cd4da6ae7b9488d63d91d1128eef402960a78dda56c268c847565577da941ca7438c0406ec8774b2929912c18c6fa11365a0a186c12de7989205159a55",
+    "item_id": "8656b044-d6e6-4598-9bef-fa6897ece4cc",
+    "item_blob": "01fa97d7f61462b31ec051a56dae0b1f2f11b482e3724fffee19f789dbd3d8f9b89c378438333c0455efe7a93efc5fcb62f6c3b04018f5d5f3da4d",
+    "other_id": "b187bc95-98ed-439d-a0ef-a87aec528523",
     "other_ciphertext": "616263"
   }
 }

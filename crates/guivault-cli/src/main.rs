@@ -48,7 +48,7 @@ const HELP: &str = "gv — le coffre GuiVault en ligne de commande
   gv git-credential get                      credential helper Git
                                              (git config --global credential.helper '!gv git-credential')
 
-  gv recover <source> [--email E] [--out DOSSIER] [--password-stdin]
+  gv recover <source> [--email E] [--key-file F] [--out DOSSIER] [--password-stdin]
                                              tout ressortir en clair, sans serveur ni réseau : d'un
                                              coffre local (dossier ou .zip), d'une sauvegarde du serveur
                                              (.jsonl.gz, avec --email) ou d'un export chiffré
@@ -713,9 +713,11 @@ fn run() -> Result<ExitCode> {
             }
         }
         "recover" => {
-            let a = parse(args, &["--email", "--out"], &["--password-stdin"])?;
+            let a = parse(args, &["--email", "--out", "--key-file"], &["--password-stdin"])?;
             let [path] = a.rest.as_slice() else {
-                bail!("gv recover <coffre local | sauvegarde .jsonl.gz | export.json> [--email E] [--out DOSSIER]");
+                bail!(
+                    "gv recover <coffre local | sauvegarde .jsonl.gz | export.json> [--email E] [--key-file F] [--out DOSSIER]"
+                );
             };
             let source = Source::detect(std::path::Path::new(path))?;
             let email = a.opt("--email");
@@ -734,9 +736,16 @@ fn run() -> Result<ExitCode> {
                 Some(Terminal.password(&source.password_prompt(email))?)
             };
             let pw = password.as_deref().unwrap_or_default();
+            let key_file = match a.opt("--key-file") {
+                Some(f) => Some(std::fs::read(f).with_context(|| format!("lecture du fichier clé {f}"))?),
+                None => None,
+            };
+            if key_file.is_some() && !matches!(source, Source::Local(_) | Source::Archive(_)) {
+                bail!("--key-file ne sert qu'à un coffre local");
+            }
             let rec = match &source {
-                Source::Local(dir) => recover::from_local(dir, pw)?,
-                Source::Archive(file) => recover::from_archive(file, pw)?,
+                Source::Local(dir) => recover::from_local(dir, pw, key_file.as_deref())?,
+                Source::Archive(file) => recover::from_archive(file, pw, key_file.as_deref())?,
                 Source::Backup(file) => recover::from_backup(file, email.unwrap_or_default(), pw)?,
                 Source::Export(file) => recover::from_export(file, password.as_deref())?,
             };

@@ -10,6 +10,7 @@ import * as c from "./crypto";
 import { itemDigest, manifestOf, openManifest, sealManifest, verifyManifest } from "./manifest";
 import vectors from "./crypto.vectors.json";
 import { exportEncrypted } from "./exporters";
+import { generateKeyFile, KeyFileError, keyFileKey } from "./keyFile";
 
 describe("guivault-crypto interop", () => {
   it("dérive les mêmes clés qu'Argon2id + HKDF côté Rust", async () => {
@@ -164,6 +165,30 @@ describe("guivault-crypto interop", () => {
     }
   });
 
+  it("lit les fichiers clés comme Rust (règles de KeePass)", () => {
+    for (const f of vectors.key_file.files) expect(toHex(keyFileKey(fromHex(f.file)))).toBe(f.key);
+    const mine = generateKeyFile();
+    expect(utf8.decode(mine)).toContain("<Version>2.0</Version>");
+    expect(toHex(keyFileKey(mine))).toHaveLength(64);
+    expect(toHex(keyFileKey(mine))).not.toBe(toHex(keyFileKey(generateKeyFile())));
+    // Abîmé : l'empreinte ne va plus.
+    const broken = utf8.decode(mine).replace(/Hash="[0-9A-F]+"/, 'Hash="00000000"');
+    expect(() => keyFileKey(utf8.encode(broken))).toThrow(KeyFileError);
+  });
+
+  it("ouvre un compte Rust à fichier clé, pas sans le fichier", async () => {
+    const v = vectors.key_file;
+    const a = v.account;
+    const kf = fromHex(v.key);
+    const with_ = await c.deriveMasterKey(a.password, fromHex(a.kdf_salt), a.kdf, kf);
+    const account = c.unlockAccount(with_.stretchedKey, fromHex(a.protected_user_key), fromHex(a.protected_private_key));
+    expect(toHex(account.userKey)).toBe(a.user_key);
+    const without = await c.deriveMasterKey(a.password, fromHex(a.kdf_salt), a.kdf);
+    expect(() => c.unlockAccount(without.stretchedKey, fromHex(a.protected_user_key), fromHex(a.protected_private_key))).toThrow(c.CryptoError);
+    const kdf = await c.deriveMasterKey(vectors.kdf.password, fromHex(vectors.kdf.salt), vectors.kdf.params, kf);
+    expect(toHex(kdf.stretchedKey)).toBe(v.stretched_key);
+  });
+
   it("écrit des vecteurs pour le test Rust (GUIVAULT_WRITE_VECTORS)", async () => {
     if (!process.env.GUIVAULT_WRITE_VECTORS) return;
     const kdf = { m_cost: 19_456, t_cost: 2, p_cost: 1 };
@@ -186,7 +211,15 @@ describe("guivault-crypto interop", () => {
     const otherId = uuid();
     const other = utf8.encode("abc");
     const manifest = manifestOf(7, [{ id: itemId, ciphertext: itemBlob }, { id: otherId, ciphertext: other }]);
+    const keyFile = generateKeyFile();
+    const kfAccount = await c.createAccount(password, keyFileKey(keyFile));
     const out = {
+      key_file: {
+        file: toHex(keyFile), key: toHex(keyFileKey(keyFile)), password,
+        kdf: kfAccount.material.kdf, kdf_salt: toHex(kfAccount.material.kdfSalt),
+        protected_user_key: toHex(kfAccount.material.protectedUserKey), protected_private_key: toHex(kfAccount.material.protectedPrivateKey),
+        user_key: toHex(kfAccount.account.userKey),
+      },
       kdf: { password, salt: toHex(salt), params: kdf, stretched_key: toHex(master.stretchedKey), auth_key: toHex(master.authKey) },
       seal: { key: toHex(key), aad: "ctx-web", plaintext: "from the browser", blob: toHex(c.seal(key, utf8.encode("from the browser"), utf8.encode("ctx-web"))) },
       sealed_box: { private: toHex(recipient.privateKey), public: toHex(recipient.publicKey), fingerprint: c.fingerprint(recipient.publicKey), plaintext: "sealed by the browser", blob: toHex(c.sealFor(recipient.publicKey, utf8.encode("sealed by the browser"))) },

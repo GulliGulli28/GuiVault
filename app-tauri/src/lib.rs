@@ -204,6 +204,34 @@ async fn local_list(dir: String) -> Result<Vec<String>, Value> {
     .await
 }
 
+// ─── Fichier clé ─────────────────────────────────────────────────────────────
+
+/// Écrit le fichier clé que l'interface vient de créer
+/// (`web/src/lib/keyFile.ts`) là où la boîte « Enregistrer sous » l'a mis :
+/// `0600`, et seulement un fichier clé XML de KeePass — la commande n'écrit
+/// rien d'autre. Bureau seulement (`web/app/src/keyFileBridge.ts`).
+#[cfg(desktop)]
+#[tauri::command]
+async fn key_file_save(path: String, data: Vec<u8>) -> Result<(), Value> {
+    let xml = std::str::from_utf8(&data).unwrap_or_default();
+    if data.len() > 4096 || !xml.starts_with("<?xml") || !xml.contains("<KeyFile>") {
+        return Err(io_error("ce n'est pas un fichier clé"));
+    }
+    blocking(move || {
+        use std::io::Write;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut f = opts.open(&path).map_err(io_error)?;
+        f.write_all(&data).and_then(|_| f.sync_all()).map_err(io_error)
+    })
+    .await
+}
+
 // ─── Archives de coffre (`src/coffre_file.rs`) ───────────────────────────────
 
 fn io_error(e: impl std::fmt::Display) -> Value {
@@ -603,6 +631,7 @@ pub fn run() {
         local_export_snapshot,
         local_staging,
         local_import,
+        key_file_save,
         autotype_available,
         autotype_set_hotkey,
         autotype_type,

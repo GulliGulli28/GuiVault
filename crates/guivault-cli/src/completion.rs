@@ -49,7 +49,7 @@ _gv() {
     case $prev in
         --vault) _gv_names vaults; return ;;
         --type) COMPREPLY=($(compgen -W "$types" -- "$cur")); return ;;
-        --env-file|--out|-o) COMPREPLY=($(compgen -f -- "$cur")); return ;;
+        --env-file|--out|-o|--key-file) COMPREPLY=($(compgen -f -- "$cur")); return ;;
         --server|--email|--value|--length) return ;;
     esac
     if [[ $cur == -* ]]; then
@@ -65,7 +65,7 @@ _gv() {
             delete|rm) opts="--vault --yes" ;;
             run) opts="--env-file --" ;;
             attachment) opts="--vault -o" ;;
-            recover) opts="--email --out --password-stdin" ;;
+            recover) opts="--email --key-file --out --password-stdin" ;;
         esac
         COMPREPLY=($(compgen -W "$opts" -- "$cur"))
         return
@@ -138,7 +138,7 @@ _gv() {
     case $words[CURRENT-1] in
         --vault) _gv_names vaults; return ;;
         --type) compadd -a types; return ;;
-        --env-file|--out|-o) _files; return ;;
+        --env-file|--out|-o|--key-file) _files; return ;;
         --server|--email|--value|--length) return ;;
     esac
     if [[ $PREFIX == -* ]]; then
@@ -154,7 +154,7 @@ _gv() {
             delete|rm) opts=(--vault --yes) ;;
             run) opts=(--env-file --) ;;
             attachment) opts=(--vault -o) ;;
-            recover) opts=(--email --out --password-stdin) ;;
+            recover) opts=(--email --key-file --out --password-stdin) ;;
         esac
         compadd -a opts
         return
@@ -226,6 +226,7 @@ complete -c gv -n "__fish_seen_subcommand_from completion" -a 'bash zsh fish'
 complete -c gv -n "__fish_seen_subcommand_from recover" -F
 complete -c gv -n "__fish_seen_subcommand_from recover" -l email -x
 complete -c gv -n "__fish_seen_subcommand_from recover" -l out -r -F
+complete -c gv -n "__fish_seen_subcommand_from recover" -l key-file -r -F
 complete -c gv -n "__fish_seen_subcommand_from recover" -l password-stdin
 complete -c gv -n "__fish_seen_subcommand_from ssh" -a "(__fish_complete_subcommand)"
 "#;

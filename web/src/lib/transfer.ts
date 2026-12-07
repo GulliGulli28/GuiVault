@@ -15,7 +15,7 @@ import * as c from "./crypto";
 import type { UnlockedAccount } from "./crypto";
 import { pinKdf, requireKdfNotDowngraded } from "./kdfPins";
 import { localAccount, localCreate, localOpen, localTransport, type LocalHost } from "./localHost";
-import { deviceName, type AccountBlobs, type SessionState, type VaultView } from "./session";
+import { deviceName, KeyFileNeeded, type AccountBlobs, type SessionState, type VaultView } from "./session";
 import type { ImportedItem, Item, ItemVersion, LoginResponse, TrashedItem, VaultManifest } from "./types";
 import { t } from "./i18n";
 
@@ -226,14 +226,16 @@ export function transferVaults(state: SessionState, ids: string[]): TransferVaul
 }
 
 /** Le mot de passe maître ouvre-t-il ces enveloppes ? Rend le compte, et la
- * clé d'auth (pour une inscription). */
-export async function unlockWith(password: string, blobs: AccountBlobs): Promise<{ account: UnlockedAccount; authKey: Uint8Array }> {
-  const master = await c.deriveMasterKey(password, unb64(blobs.kdf_salt), blobs.kdf);
+ * clé d'auth (pour une inscription). `keyFile` : pour un coffre local à
+ * fichier clé (`KeyFileNeeded` sans lui), ignoré pour un autre. */
+export async function unlockWith(password: string, blobs: AccountBlobs, keyFile?: Uint8Array | null): Promise<{ account: UnlockedAccount; authKey: Uint8Array }> {
+  if (blobs.key_file && !keyFile) throw new KeyFileNeeded();
+  const master = await c.deriveMasterKey(password, unb64(blobs.kdf_salt), blobs.kdf, blobs.key_file ? keyFile : null);
   try {
     return { account: c.unlockAccount(master.stretchedKey, unb64(blobs.protected_user_key), unb64(blobs.protected_private_key)), authKey: master.authKey };
   } catch {
     master.authKey.fill(0);
-    throw new Error(t("Mot de passe maître incorrect."));
+    throw new Error(blobs.key_file ? t("Mot de passe ou fichier clé incorrect.") : t("Mot de passe maître incorrect."));
   } finally {
     master.stretchedKey.fill(0);
   }
@@ -272,6 +274,9 @@ export interface AccountDestination extends Destination {
  * devient celui du compte. */
 export async function createAccountFrom(state: SessionState, source: End, serverUrl: string, email: string, password: string): Promise<AccountDestination> {
   const blobs = requireBlobs(state);
+  // Le compte du serveur s'ouvrirait avec le mot de passe seul : la user
+  // key enveloppée avec le fichier clé n'y servirait à rien.
+  if (blobs.key_file) throw new Error(t("Retirez d'abord le fichier clé du coffre (Paramètres › Sécurité) : un compte du serveur s'ouvre avec le mot de passe seul."));
   const personal = personalOf(state);
   const { authKey } = await unlockWith(password, blobs);
   const normalized = email.trim().toLowerCase();
@@ -369,11 +374,11 @@ export async function copyToNewCoffre(state: SessionState, source: End, host: Lo
 /** Copie dans un coffre local existant, ouvert avec **son** mot de passe : les
  * clés de vault sont enveloppées pour son compte à lui, et le vault personnel
  * de la session y devient un vault ordinaire (`personalName`). */
-export async function copyToCoffre(source: End, host: LocalHost, path: string, password: string, personalName: string, vaults: TransferVault[], onProgress?: (p: TransferProgress) => void): Promise<VaultReport[]> {
+export async function copyToCoffre(source: End, host: LocalHost, path: string, password: string, personalName: string, vaults: TransferVault[], onProgress?: (p: TransferProgress) => void, keyFile?: Uint8Array | null): Promise<VaultReport[]> {
   await localOpen(host, path);
   try {
     const a = await localAccount(host);
-    const { account, authKey } = await unlockWith(password, a);
+    const { account, authKey } = await unlockWith(password, a, keyFile);
     authKey.fill(0);
     try {
       return await copyVaults(source, { api: localTransport(host), account, personalName }, vaults, onProgress);

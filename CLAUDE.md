@@ -20,7 +20,9 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
 
 ## Structure
 
-- `crates/guivault-crypto` — hiérarchie de clés et enveloppes. Consommé par
+- `crates/guivault-crypto` — hiérarchie de clés et enveloppes (`key_file.rs` :
+  le fichier clé d'un coffre local, lu comme KeePass, miroir de
+  `web/src/lib/keyFile.ts`). Consommé par
   Guiterm en dépendance git : **ne pas casser les formats binaires** (octet
   de version `0x01` en tête de chaque blob ; en ajouter un nouveau plutôt
   que changer le sens de l'existant). Tout format nouveau ou changé (blob,
@@ -177,7 +179,9 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
     méthode que le transport n'a pas répond `501 local_unsupported`, et
     l'interface demande `supports(méthode)` avant de la proposer.
     `lib/localHost.ts` : le transport du coffre local de l'app (hôte Tauri,
-    `docs/APP.md`), ouvert par `session.createLocal` / `openLocal` ;
+    `docs/APP.md`), ouvert par `session.createLocal` / `openLocal` (avec
+    son fichier clé s'il en a un : `KeyFileNeeded` sinon ; `setLocalKeyFile`,
+    composant `KeyFileField`) ;
     une méthode ajoutée à `api` qui a un sens sans serveur s'ajoute là, à
     `rpc.rs` et à `ops.json`. `serverConnection` : une seconde connexion
     HTTP (ses jetons à elle), pour `lib/transfer.ts` — copier un coffre

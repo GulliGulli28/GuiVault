@@ -10,6 +10,8 @@ import * as c from "./crypto";
 import { batches, copyToCoffre, copyToNewCoffre, copyVaults, importPlan } from "./transfer";
 import { memoryHost, openNote, populated, sessionOf } from "./memoryEnd.testing";
 import type { Item, ItemVersion, TrashedItem } from "./types";
+import { generateKeyFile, keyFileKey } from "./keyFile";
+import { KeyFileNeeded } from "./session";
 
 const b64 = toBase64;
 const unb64 = fromBase64;
@@ -187,5 +189,24 @@ describe("vers un coffre local", () => {
     expect(v.vault.kind).toBe("shared");
     const key = c.unwrapVaultKey(other.account, personal.id, unb64(v.vault.wrapped_vault_key)).key;
     expect(openNote(key, personal.id, id, v.items[0].ciphertext)).toBe("du compte");
+  }, 60_000);
+
+  it("copie dans un coffre à fichier clé : refusé sans lui, fait avec", async () => {
+    const src = await populated("compte");
+    const personal = await src.add("Personnel", "personal");
+    await src.put(personal, uuid(), "du compte");
+    const kf = keyFileKey(generateKeyFile());
+    const other = await c.createAccount("coffre", kf);
+    const h = memoryHost();
+    const pid = uuid();
+    const pkey = randomBytes(c.KEY_LEN);
+    await h.host.create("/x/Clé.guivault", {
+      account: { kdf: other.material.kdf, kdf_salt: b64(other.material.kdfSalt), protected_user_key: b64(other.material.protectedUserKey), public_key: b64(other.material.publicKey), protected_private_key: b64(other.material.protectedPrivateKey), key_file: true },
+      personal: { id: pid, name_enc: b64(c.sealVaultName(pkey, pid, "Personnel")), wrapped_vault_key: b64(c.wrapVaultKey(other.account.keypair, other.material.publicKey, pid, pkey)) },
+    });
+    await h.host.close();
+    await expect(copyToCoffre(src.mem.end, h.host, "/x/Clé.guivault", "coffre", "Personnel (alice)", src.vaults)).rejects.toBeInstanceOf(KeyFileNeeded);
+    const res = await copyToCoffre(src.mem.end, h.host, "/x/Clé.guivault", "coffre", "Personnel (alice)", src.vaults, undefined, kf);
+    expect(res[0]).toMatchObject({ items: 1 });
   }, 60_000);
 });

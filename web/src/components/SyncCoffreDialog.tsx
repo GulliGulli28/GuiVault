@@ -8,6 +8,8 @@ import { syncWithCopy, type SyncReport } from "../lib/coffreSync";
 import { coffreName } from "../lib/localHost";
 import { coffreBridge } from "../lib/platform";
 import { Modal, PasswordInput } from "./ui";
+import { KeyFileField } from "./KeyFileField";
+import { KeyFileNeeded } from "../lib/session";
 import { t, plural } from "../lib/i18n";
 
 function summary(r: SyncReport): string {
@@ -25,6 +27,10 @@ export function SyncCoffreDialog({ ctx, onClose }: { ctx: PageContext; onClose: 
   const bridge = coffreBridge();
   const [path, setPath] = useState<string | null>(null);
   const [password, setPassword] = useState("");
+  // Une copie à fichier clé : le champ vient après un premier refus (ou
+  // d'emblée si la session elle-même en a un : la copie aussi, sans doute).
+  const [keyFile, setKeyFile] = useState<Uint8Array | null>(null);
+  const [askKeyFile, setAskKeyFile] = useState(() => !!ctx.session.blobs?.key_file);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reports, setReports] = useState<SyncReport[] | null>(null);
@@ -43,10 +49,11 @@ export function SyncCoffreDialog({ ctx, onClose }: { ctx: PageContext; onClose: 
     setBusy(true);
     setError(null);
     try {
-      const res = await syncWithCopy(ctx.session, api, bridge.peer, path, password);
+      const res = await syncWithCopy(ctx.session, api, bridge.peer, path, password, keyFile);
       setReports(res);
       await ctx.reload();
     } catch (err) {
+      if (err instanceof KeyFileNeeded) setAskKeyFile(true);
       setError(errorMessage(err));
     } finally {
       setBusy(false);
@@ -93,6 +100,7 @@ export function SyncCoffreDialog({ ctx, onClose }: { ctx: PageContext; onClose: 
           </label>
           <p className="help-text">{t("Le même, s'il n'a pas changé depuis la copie.")}</p>
         </div>
+        {askKeyFile && <KeyFileField label={t("Fichier clé de la copie")} value={keyFile} onChange={setKeyFile} />}
         {error && <p className="callout callout-danger">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={close} disabled={busy} className="btn btn-ghost">{t("Annuler")}</button>

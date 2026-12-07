@@ -226,3 +226,16 @@ fn opens_browser_encrypted_export() {
     let wrong = export_key("pas le bon", &b64(&doc["kdf_salt"]), params).unwrap();
     assert!(open(&wrong, &b64(&doc["blob"]), AAD_EXPORT).is_err());
 }
+
+#[test]
+fn opens_browser_key_file_account() {
+    let v = &vectors()["key_file"];
+    let key = key_file_key(&h(&v["file"])).unwrap();
+    assert_eq!(key.as_slice(), h(&v["key"]));
+    let params: KdfParams = serde_json::from_value(v["kdf"].clone()).unwrap();
+    let master = MasterKey::derive(v["password"].as_str().unwrap(), &h(&v["kdf_salt"]), params).unwrap();
+    let (pu, pp) = (h(&v["protected_user_key"]), h(&v["protected_private_key"]));
+    assert!(unlock_account(&master.stretched_key(), &pu, &pp).is_err());
+    let account = unlock_account(&master.stretched_key_with_key_file(&key), &pu, &pp).unwrap();
+    assert_eq!(account.user_key.as_bytes().as_slice(), h(&v["user_key"]));
+}

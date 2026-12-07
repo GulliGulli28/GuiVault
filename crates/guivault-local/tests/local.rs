@@ -748,6 +748,51 @@ fn settings_and_password_change() {
     assert!(unlock_account(&old.stretched_key, &a.protected_user_key, &a.protected_private_key).is_err());
 }
 
+/// Un fichier clé ajouté puis retiré : le drapeau et le format suivent
+/// l'enveloppe de la user key.
+#[test]
+fn key_file_marks_the_account_and_the_format() {
+    let tmp = TempDir::new();
+    let (store, client) = new_coffre(&tmp.coffre());
+    let path = tmp.coffre().join("coffre.json");
+    let format_on_disk = || {
+        let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        (
+            json["format"].as_u64().unwrap(),
+            json["account"].get("key_file").cloned(),
+        )
+    };
+    assert_eq!(format_on_disk(), (1, None));
+
+    let kf = guivault_crypto::key_file_key(&guivault_crypto::generate_key_file()).unwrap();
+    let rekey = guivault_crypto::rekey_account_with(&client.account, PASSWORD, Some(&kf)).unwrap();
+    store
+        .change_password(PasswordChange {
+            key_file: true,
+            ..PasswordChange::from(&rekey)
+        })
+        .unwrap();
+    assert_eq!(format_on_disk(), (2, Some(serde_json::json!(true))));
+    let store = LocalVault::open(tmp.coffre()).unwrap();
+    let a = store.account().unwrap();
+    assert!(a.key_file);
+    let master = guivault_crypto::MasterKey::derive(PASSWORD, &a.kdf_salt, a.kdf).unwrap();
+    assert!(unlock_account(&master.stretched_key(), &a.protected_user_key, &a.protected_private_key).is_err());
+    unlock_account(
+        &master.stretched_key_with_key_file(&kf),
+        &a.protected_user_key,
+        &a.protected_private_key,
+    )
+    .unwrap();
+    // Une écriture ordinaire garde le format 2.
+    client.put(&store, client.personal, Uuid::new_v4(), "x", None).unwrap();
+    assert_eq!(format_on_disk().0, 2);
+
+    let rekey = rekey_account(&client.account, PASSWORD).unwrap();
+    store.change_password(PasswordChange::from(&rekey)).unwrap();
+    assert_eq!(format_on_disk(), (1, None));
+}
+
 #[test]
 fn newer_formats_unknown_fields_and_corruption() {
     let tmp = TempDir::new();

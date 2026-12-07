@@ -83,7 +83,7 @@ function RepromptDialog({ session, name, onDone }: { session: SessionState; name
     try {
       const r = await verifyMasterPassword(session, password);
       if (r === "ok") return onDone(true);
-      setError(r === "wrong" ? t("Mot de passe maître incorrect.") : t("Cette session ne peut pas vérifier le mot de passe (ouverte par passkey) : reconnectez-vous avec le mot de passe maître."));
+      setError(r === "wrong" ? t("Mot de passe maître incorrect.") : session.blobs?.key_file ? t("Cette session ne peut pas vérifier le mot de passe sans le fichier clé : rouvrez le coffre avec lui.") : t("Cette session ne peut pas vérifier le mot de passe (ouverte par passkey) : reconnectez-vous avec le mot de passe maître."));
     } catch (err) {
       setError(errorMessage(err));
     }

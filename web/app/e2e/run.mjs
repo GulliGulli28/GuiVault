@@ -588,9 +588,9 @@ async function invoke(b, cmd, args = {}) {
   return b.execute((c, a) => window.__TAURI_INTERNALS__.invoke(c, a).then((value) => ({ ok: true, value }), (error) => ({ ok: false, error })), cmd, args);
 }
 
-async function openSettings(b, section) {
+async function openSettings(b, section, name = "Mon coffre") {
   await account(b, "Coffre local");
-  await waitText(b, "Coffre local « Mon coffre »");
+  await waitText(b, `Coffre local « ${name} »`);
   if (section) await (await b.$(`//a[normalize-space()=${xpathText(section)}]`)).click();
 }
 
@@ -1055,6 +1055,82 @@ scenario("créer par-dessus un coffre existant : l'erreur de l'hôte arrive", as
   await click(b, "Créer le coffre");
   await waitText(b, "il y a déjà un coffre", 60_000);
   await click(b, "Changer");
+});
+
+/** Donne un fichier au `<input type="file">` visible de la page, comme si
+ * on l'avait choisi : le contenu lu ici, posé par `DataTransfer` (le
+ * sélecteur du système ne se pilote pas par WebDriver). */
+async function chooseFile(b, name, content) {
+  const r = await b.execute((n, c) => {
+    const inputs = document.querySelectorAll('[role="group"] input[type="file"]');
+    if (inputs.length !== 1) return `${inputs.length} champs de fichier`;
+    const dt = new DataTransfer();
+    dt.items.add(new File([c], n));
+    inputs[0].files = dt.files;
+    inputs[0].dispatchEvent(new Event("change", { bubbles: true }));
+    return "ok";
+  }, name, content);
+  assert(r === "ok", `fichier non posé : ${r}`);
+  await (await b.$('button[aria-label="Retirer le fichier clé"]')).waitForDisplayed({ timeout: 10_000, timeoutMsg: `« ${name} » n'a pas été pris` });
+}
+
+scenario("fichier clé : créé et enregistré par l'app, demandé à l'ouverture, retiré", async (b) => {
+  const keyed = path.join(scratch, "Clé.guivault");
+  const keyPath = path.join(scratch, "Clé.keyx");
+  await b.execute((p) => { window.__GUIVAULT_E2E_PATH__ = p; }, keyed);
+  await click(b, "Créer un coffre local");
+  await waitText(b, "Nouveau coffre");
+  await fillPasswords(b, PASSWORD, PASSWORD);
+  await click(b, "Ajouter un fichier clé");
+  await b.execute((p) => { window.__GUIVAULT_E2E_PATH__ = p; }, keyPath);
+  await click(b, "Créer un fichier clé");
+  await waitText(b, "Clé.keyx");
+  const keyXml = readFileSync(keyPath, "utf8");
+  assert(keyXml.includes("<KeyFile>") && keyXml.includes("<Version>2.0</Version>"), "le fichier clé écrit n'est pas un fichier clé KeePass 2.0");
+  await click(b, "Créer le coffre");
+  await b.waitUntil(async () => (await sidebarText(b).catch(() => "")).includes("Personnel"), { timeout: 60_000, timeoutMsg: "le coffre à fichier clé ne s'est pas créé" });
+  let json = coffreOnDisk(keyed).json;
+  assert(json.format === 2 && json.account.key_file === true, "coffre.json ne dit pas qu'il demande un fichier clé (format 2)");
+  await shot(b, "fichier-cle-1");
+
+  // Rouvert : le champ est là d'emblée ; un autre fichier est refusé.
+  await account(b, "Fermer le coffre");
+  await (await b.$(`//button[.//span[normalize-space()='Clé']]`)).click();
+  await waitText(b, "Choisir un fichier");
+  await fillPasswords(b, PASSWORD);
+  await chooseFile(b, "vacances.jpg", "pas le bon fichier");
+  await click(b, "Déverrouiller");
+  await waitText(b, "Mot de passe ou fichier clé incorrect.", 60_000);
+  await (await b.$('button[aria-label="Retirer le fichier clé"]')).click();
+  await waitText(b, "Choisir un fichier");
+  await chooseFile(b, "Clé.keyx", keyXml);
+  await click(b, "Déverrouiller");
+  await b.waitUntil(async () => (await sidebarText(b).catch(() => "")).includes("Personnel"), { timeout: 60_000, timeoutMsg: "le bon fichier clé n'a pas ouvert le coffre" });
+
+  // Paramètres › Sécurité : retirer le fichier clé, le mot de passe suffit.
+  await openSettings(b, "Sécurité", "Clé");
+  await waitText(b, "Un fichier à donner avec le mot de passe");
+  await (await b.$("(//button[normalize-space()='Changer'])[2]")).click();
+  await waitText(b, "Fichier clé du coffre");
+  await fillPasswords(b, PASSWORD);
+  await (await b.$("//label[normalize-space()='Retirer le fichier clé']/input")).click();
+  await click(b, "Retirer");
+  await waitText(b, "Fichier clé retiré", 60_000);
+  json = coffreOnDisk(keyed).json;
+  assert(json.format === 1 && !("key_file" in json.account), "le fichier clé retiré, coffre.json devrait revenir au format 1");
+  // L'accueil se souvient d'un fichier clé : le champ est montré, mais le
+  // mot de passe seul suffit, et l'accueil l'oublie.
+  await account(b, "Fermer le coffre");
+  await (await b.$(`//button[.//span[normalize-space()='Clé']]`)).click();
+  await fillPasswords(b, PASSWORD);
+  await click(b, "Déverrouiller");
+  await b.waitUntil(async () => (await sidebarText(b).catch(() => "")).includes("Personnel"), { timeout: 60_000, timeoutMsg: "sans fichier clé, le mot de passe seul n'ouvre pas" });
+  await account(b, "Fermer le coffre");
+  await (await b.$(`//button[.//span[normalize-space()='Clé']]`)).click();
+  await waitText(b, "Le coffre se déchiffre ici");
+  assert(!(await bodyText(b)).includes("Choisir un fichier"), "l'accueil demande encore un fichier clé retiré");
+  await click(b, "Changer");
+  await button(b, "Créer un coffre local");
 });
 
 scenario("se connecter à un serveur qui ne répond pas : dit clairement", async (b) => {

@@ -413,8 +413,12 @@ L gros.
   l'historique ([`TRANSFERT.md`](TRANSFERT.md), « Synchroniser deux
   copies »). Reste : la lancer d'elle-même quand le fichier de la copie
   change.
-- [ ] **Fichier clé** (M, KeePass) : un coffre local qui s'ouvre avec le mot
-  de passe **et** un fichier — nouvelle enveloppe, nouveau `format`.
+- [x] **Fichier clé** (M, KeePass) : un coffre local qui s'ouvre avec le mot
+  de passe **et** un fichier, lu comme KeePass le lit (ses fichiers clés
+  servent tels quels) ; `coffre.json` au format 2, `gv recover --key-file`
+  ([`FORMATS.md`](FORMATS.md), [`APP.md`](APP.md)). Reste : le créer sous
+  Android (on y choisit un fichier existant), l'ouvrir depuis l'extension
+  (elle renvoie à l'app), se souvenir du chemin du fichier comme KeePass.
 - [ ] **Saisie automatique, suite** (M) : obfuscation à deux canaux,
   `{PICKCHARS}` (« caractères 3, 5 et 8 » des banques), Linux (X11).
 - [x] **Mises à jour automatiques signées** (M, comme Guiterm) :

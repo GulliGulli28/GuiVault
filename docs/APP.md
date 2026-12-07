@@ -65,7 +65,7 @@ Mon coffre.guivault/
   .lock                             verrou : partagé pour lire, exclusif pour écrire
 ```
 
-`coffre.json` (`"format": 1`) :
+`coffre.json` (`"format": 1`, ou `2` avec un fichier clé) :
 
 - les **paramètres Argon2id** (avec le plancher `KdfParams::is_sane` à
   l'ouverture, comme au prelogin) ;
@@ -80,6 +80,25 @@ Mon coffre.guivault/
 Pas de hash d'authentification : il n'y a personne à qui s'authentifier.
 Le mot de passe se vérifie par le tag AEAD de la user key scellée — le même
 principe que la DEK de `master_vault.rs` chez Guiterm.
+
+**Fichier clé** (comme KeePass, `FORMATS.md`) : un coffre peut demander,
+en plus du mot de passe, un fichier qu'on possède. Ses 32 octets se mêlent
+à la clé maître avant d'ouvrir la user key ; le coffre ne garde que
+`"key_file": true` et passe au format 2. Il se choisit à la création
+(« Ajouter un fichier clé »), s'ajoute, se change ou se retire dans
+Paramètres › Sécurité (ré-enveloppe de la user key, mot de passe exigé).
+L'interface le lit par `<input type="file">` (`KeyFileField`) — un fichier
+clé de KeePass, ou n'importe quel fichier qui ne change jamais ; au bureau,
+« Créer un fichier clé » écrit un XML 2.0 de KeePass par la boîte
+« Enregistrer sous » (`keyFileBridge` → commande `key_file_save`).
+Sous Android, on choisit un fichier existant. Le fichier reste en mémoire
+le temps de la session (`openLocalKeyFile`, pour vérifier le mot de passe
+d'un élément protégé et le changer), jamais ailleurs. La biométrie rend la
+user key elle-même : elle ouvre le coffre sans le fichier, comme sans le
+mot de passe. L'extension ne l'ouvre pas (choisir un fichier fermerait son
+popup) : elle renvoie à l'app. Un compte du serveur s'ouvrant avec le mot de
+passe seul, un coffre à fichier clé doit le retirer avant d'être copié vers
+un nouveau compte.
 
 Écriture : sous `.lock`, relire, vérifier la révision attendue, écrire dans
 un fichier temporaire, `rename` atomique, `0600` — chaque opération est une

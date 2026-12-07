@@ -3,7 +3,7 @@ import { api, ApiError, currentTokens, errorMessage, setBaseUrl, setSessionLostH
 import { filterEntities, indexItems, toEntities } from "../../src/lib/entities";
 import { buildVaultTree } from "../../src/lib/vaultTree";
 import { describeSecret, isSecret, uriHost } from "../../src/lib/items";
-import { openOffline, acceptIntegrity, acceptRollback, closeLocal, loadItems, login, resumeLogin, openLocal, payloadEntity, payloadName, refresh, setDeviceLabel, type DecodedItem, type LoginOutcome, type SessionState, type VaultView } from "../../src/lib/session";
+import { openOffline, acceptIntegrity, acceptRollback, closeLocal, loadItems, login, resumeLogin, openLocal, KeyFileNeeded, payloadEntity, payloadName, refresh, setDeviceLabel, type DecodedItem, type LoginOutcome, type SessionState, type VaultView } from "../../src/lib/session";
 import { applyBackend } from "./backend";
 import { coffreLabel, knownCoffres, nativeCoffre } from "./nativeHost";
 import { loginScore } from "../../src/lib/urimatch";
@@ -1300,7 +1300,8 @@ function LocalLoginView({ settings, reason, onSettings, onSession }: { settings:
       // Pas de jetons : un coffre local n'a pas de serveur.
       await onSession(state, { access_token: "", refresh_token: "", access_expires_in: 0 });
     } catch (err) {
-      setError(errorMessage(err));
+      // Choisir un fichier fermerait le popup : le fichier clé se donne à l'app.
+      setError(err instanceof KeyFileNeeded ? t("Ce coffre s'ouvre aussi avec son fichier clé : ouvrez-le dans l'application GuiVault.") : errorMessage(err));
     } finally {
       setBusy(null);
     }

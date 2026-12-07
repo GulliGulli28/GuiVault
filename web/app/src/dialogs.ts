@@ -51,6 +51,13 @@ export async function pickNewCoffre(): Promise<string | null> {
   return save({ title: t("Créer un coffre local"), defaultPath: t("Mon coffre.guivault") });
 }
 
+/** Où écrire un fichier clé neuf (`keyFileBridge.ts`). */
+export async function pickKeyFileDest(defaultPath: string): Promise<string | null> {
+  const forced = e2ePath();
+  if (forced) return forced;
+  return save({ title: t("Enregistrer le fichier clé"), defaultPath, filters: [{ name: t("Fichier clé"), extensions: ["keyx", "key"] }] });
+}
+
 /** Où ranger la copie restaurée d'une sauvegarde (`backupBridge.ts`). */
 export async function pickRestoreDest(defaultPath: string): Promise<string | null> {
   const forced = e2ePath();

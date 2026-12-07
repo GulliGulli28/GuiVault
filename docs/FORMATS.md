@@ -48,11 +48,38 @@ auth    = HKDF(master, "guivault/v1/auth")   — envoyée au serveur, jamais uti
 stretch = HKDF(master, "guivault/v1/enc")    — ouvre la user key
 ```
 
+Un **coffre local à fichier clé** (`"key_file": true` dans son compte, voir
+« Coffre local ») mêle les 32 octets du fichier (`fichier`, ci-dessous) à la
+clé maître :
+
+```
+stretch = HKDF(master ‖ fichier, "guivault/v1/enc+key-file")   — au lieu de HKDF(master, "guivault/v1/enc")
+```
+
 Paramètres par défaut : `m_cost = 65536` (64 Mio), `t_cost = 3`,
 `p_cost = 1`. Bornes acceptées par les clients : `19456 ≤ m_cost ≤ 1048576`,
 `2 ≤ t_cost ≤ 10`, `1 ≤ p_cost ≤ 8` — un lecteur devrait refuser de dériver
 hors de ces bornes (un fichier trafiqué pourrait sinon imposer une
 dérivation au rabais).
+
+### Fichier clé
+
+Les 32 octets d'un fichier clé se lisent comme KeePass les lit — un fichier
+clé de KeePass sert tel quel, et celui de GuiVault sert à KeePass :
+
+1. XML `<KeyFile>` de version `2.0` : `<Key><Data Hash="…">` en hexadécimal
+   (espaces et retours à la ligne ignorés) ; `Hash`, s'il est là, est le
+   début de `SHA-256(données)` en hexadécimal (4 octets) et doit
+   correspondre, sinon le fichier est refusé comme abîmé ;
+2. XML `<KeyFile>` de version `1.0` : `<Data>` en base64 ;
+3. un fichier d'exactement 32 octets : ces octets ;
+4. un fichier d'exactement 64 caractères hexadécimaux : leur valeur ;
+5. tout autre fichier : `SHA-256(contenu)`.
+
+Un XML `<KeyFile>` mal formé (pas de `<Data>`, version inconnue, taille
+autre que 32 octets) est refusé plutôt que haché. GuiVault crée des fichiers
+`2.0` (`.keyx`) de 32 octets aléatoires. Rien du fichier n'est gardé dans le
+coffre.
 
 ### Le compte
 
@@ -169,7 +196,7 @@ backups/                            copies datées de coffre.json (même format)
 .lock                               verrou ; vide
 ```
 
-`coffre.json` (format `1`) :
+`coffre.json` (format `1`, ou `2` pour un coffre à fichier clé) :
 
 ```json
 {
@@ -177,7 +204,8 @@ backups/                            copies datées de coffre.json (même format)
   "id": "<uuid du coffre>",
   "created_at": "2026-10-25T12:00:00Z",
   "account": { "kdf": { "m_cost": 65536, "t_cost": 3, "p_cost": 1 }, "kdf_salt": "<b64>",
-               "protected_user_key": "<b64>", "public_key": "<b64>", "protected_private_key": "<b64>" },
+               "protected_user_key": "<b64>", "public_key": "<b64>", "protected_private_key": "<b64>",
+               "key_file": true },
   "settings": { "blob": "<b64>", "revision": 1, "updated_at": "…" },
   "vaults": [{
     "id": "<uuid>", "kind": "personal", "name_enc": "<b64>", "wrapped_vault_key": "<b64>",
@@ -197,6 +225,12 @@ la user key (tag AEAD). Un item avec `deleted_at` est une pierre tombale
 (`ciphertext` vide) ou un élément de la corbeille ; `versions` est
 l'historique. Les champs inconnus sont à conserver. Un `format` plus grand
 que celui qu'on connaît est à refuser.
+
+`"key_file": true` (absent sinon) : la user key s'ouvre avec le mot de passe
+**et** le fichier clé (« Dérivation depuis le mot de passe maître »). Un tel
+coffre est écrit au **format 2** — un lecteur qui ne connaît que le format 1
+le refuse au lieu de dire « mot de passe incorrect » ; sans fichier clé, un
+coffre reste au format 1. Le reste du fichier ne change pas.
 
 ### Coffre local exporté
 

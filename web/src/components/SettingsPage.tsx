@@ -33,6 +33,7 @@ import { TravelSettings } from "./TravelSettings";
 import { SyncCoffreDialog } from "./SyncCoffreDialog";
 import { SshAgentSettings } from "./SshAgent";
 import { IconChevronRight, IconKeyboard, IconKeychain, IconMonitor, IconPalette, IconSettings, IconShield } from "./ui-icons";
+import { KeyFileDialog } from "./KeyFileField";
 import { CopyButton, Fingerprint, formatAgo, formatWhen, InfoTip, Modal, PasswordInput, SettingRow } from "./ui";
 import { t, translated } from "../lib/i18n";
 
@@ -74,7 +75,7 @@ export function SettingsPage({ ctx, section }: { ctx: PageContext; section: Sett
   const [sessions, setSessions] = useState<Session[]>([]);
   const [totp, setTotp] = useState<boolean | null>(null);
   const [audit, setAudit] = useState<AuditEntry[] | null>(null);
-  const [dialog, setDialog] = useState<null | "password" | "totp-setup" | "totp-disable" | "delete-account" | "transfer" | "sync" | "kit">(null);
+  const [dialog, setDialog] = useState<null | "password" | "key-file" | "totp-setup" | "totp-disable" | "delete-account" | "transfer" | "sync" | "kit">(null);
   const [revoke, setRevoke] = useState<Session | null>(null);
   const closeDialog = useCallback(() => setDialog(null), []);
   const [lockMinutes, setLockMinutes] = useState(loadLockMinutes);
@@ -218,6 +219,11 @@ export function SettingsPage({ ctx, section }: { ctx: PageContext; section: Sett
                   <SettingRow title={t("Mot de passe maître")} desc={local ? t("Personne ne peut le réinitialiser.") : t("Personne ne peut le réinitialiser. Vos autres sessions seront révoquées.")}>
                     <button onClick={() => setDialog("password")} className="btn btn-secondary">{t("Changer")}</button>
                   </SettingRow>
+                  {local && (
+                    <SettingRow title={<>{t("Fichier clé")} <span className={`tag ${session.blobs?.key_file ? "tag-ok" : ""}`}>{session.blobs?.key_file ? t("Activé") : t("Aucun")}</span></>} desc={t("Un fichier à donner avec le mot de passe pour ouvrir le coffre.")}>
+                      <button onClick={() => setDialog("key-file")} className="btn btn-secondary">{session.blobs?.key_file ? t("Changer") : t("Ajouter")}</button>
+                    </SettingRow>
+                  )}
                   {supports("totpStatus") && (
                     <SettingRow title={<>{t("Double authentification")} {totp !== null && <span className={`tag ${totp ? "tag-ok" : ""}`}>{totp ? t("Activée") : t("Désactivée")}</span>}</>} desc={t("Un code à 6 chiffres en plus du mot de passe.")}>
                       {totp === false && <button onClick={() => setDialog("totp-setup")} className="btn btn-primary">{t("Activer")}</button>}
@@ -295,6 +301,7 @@ export function SettingsPage({ ctx, section }: { ctx: PageContext; section: Sett
       </div>
 
       {dialog === "password" && <PasswordDialog ctx={ctx} onClose={() => setDialog(null)} />}
+      {dialog === "key-file" && <KeyFileDialog session={session} name={who} onDone={ctx.notify} onClose={() => setDialog(null)} />}
       {dialog === "transfer" && <TransferDialog ctx={ctx} onClose={closeDialog} />}
       {dialog === "sync" && <SyncCoffreDialog ctx={ctx} onClose={closeDialog} />}
       {dialog === "kit" && <RecoveryKit session={session} onClose={closeDialog} />}

@@ -64,6 +64,9 @@ struct ChangePasswordArgs {
     kdf_salt: Vec<u8>,
     #[serde(with = "b64")]
     protected_user_key: Vec<u8>,
+    /// La nouvelle enveloppe demande un fichier clé (absent : non).
+    #[serde(default)]
+    key_file: bool,
 }
 
 fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T> {
@@ -104,6 +107,7 @@ pub fn call(vault: &LocalVault, op: &str, args: &Value) -> Result<Value> {
                 kdf: a.kdf,
                 kdf_salt: a.kdf_salt,
                 protected_user_key: a.protected_user_key,
+                key_file: a.key_file,
             })?;
             Ok(Value::Null)
         }

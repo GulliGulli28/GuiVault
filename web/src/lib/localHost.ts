@@ -20,6 +20,9 @@ export interface LocalAccount {
   protected_user_key: string;
   public_key: string;
   protected_private_key: string;
+  /** La user key s'ouvre avec le mot de passe **et** un fichier clé
+   * (`keyFile.ts`, format 2 de `coffre.json`). */
+  key_file?: boolean;
 }
 
 /** Le contenu d'un coffre neuf : le compte, et le vault personnel. */
@@ -136,7 +139,7 @@ export async function localAccount(host: LocalHost): Promise<LocalAccount> {
   }
 }
 
-export async function localChangePassword(host: LocalHost, req: { kdf: KdfParams; kdf_salt: string; protected_user_key: string }): Promise<void> {
+export async function localChangePassword(host: LocalHost, req: { kdf: KdfParams; kdf_salt: string; protected_user_key: string; key_file?: boolean }): Promise<void> {
   try {
     await host.call("changePassword", { req });
   } catch (e) {

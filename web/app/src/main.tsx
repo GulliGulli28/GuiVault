@@ -14,6 +14,7 @@ import { installBackups } from "./backupBridge";
 import { installUpdateNotice, installUpdater } from "./updaterBridge";
 import { installCoffres } from "./coffreBridge";
 import { installCoffreFiles } from "./coffreFileBridge";
+import { installKeyFiles } from "./keyFileBridge";
 import { installBubble } from "./bubbleBridge";
 import { installBiometric } from "./biometricBridge";
 import { installAutofill } from "./autofillBridge";
@@ -42,6 +43,7 @@ void detectMobile().then(() => {
   else installUpdater();
   installCoffres();
   installCoffreFiles();
+  installKeyFiles();
   installSiteFetch(isMobile());
   // Le pont système (verrou de session, zone de notification, démarrage,
   // extension) n'a pas de sens sur Android : pas de catégorie « Application ».

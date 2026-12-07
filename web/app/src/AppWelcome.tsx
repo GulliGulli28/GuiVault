@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, baseUrl, currentTokens, errorMessage, setBaseUrl } from "../../src/lib/api";
 import { LocalBackups } from "../../src/components/LocalBackups";
-import { createLocal, lockedTarget, openLocal, type SessionState } from "../../src/lib/session";
+import { createLocal, KeyFileNeeded, lockedTarget, openLocal, type SessionState } from "../../src/lib/session";
+import { KeyFileField } from "../../src/components/KeyFileField";
 import { localBiometricId, serverBiometricId, touchBiometric, unlockLocalWithBiometric, unlockServerWithBiometric, useAutoPrompt, useBiometricState } from "../../src/lib/biometric";
 import { IconFingerprint } from "../../src/components/secret-icons";
 import { autofillBridge, coffreFileBridge } from "../../src/lib/platform";
@@ -13,7 +14,7 @@ import { tileHue, tileInitial } from "../../src/lib/tiles";
 import { pickCoffre, pickNewCoffre } from "./dialogs";
 import { tauriHost } from "./tauriHost";
 import { deviceCoffres, isMobile } from "./mobile";
-import { coffreName, forgetCoffre, lastServer, recentCoffres, rememberCoffre, rememberServer } from "./recents";
+import { coffreName, forgetCoffre, lastServer, needsKeyFile, recentCoffres, rememberCoffre, rememberKeyFile, rememberServer } from "./recents";
 import { t } from "../../src/lib/i18n";
 
 type Step =
@@ -205,6 +206,8 @@ function Or() {
 
 function UnlockForm({ path, onBack, onSession, onBiometric, onOpenCopy }: { path: string; onBack: () => void; onSession: (s: SessionState) => void; onBiometric: (s: SessionState) => void; onOpenCopy: (dest: string) => void }) {
   const [password, setPassword] = useState("");
+  const [keyFile, setKeyFile] = useState<Uint8Array | null>(null);
+  const [askKeyFile, setAskKeyFile] = useState(() => needsKeyFile(path));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Un coffre illisible : ses sauvegardes sont le recours.
@@ -214,6 +217,10 @@ function UnlockForm({ path, onBack, onSession, onBiometric, onOpenCopy }: { path
   const bioReady = !!bio?.ready && bioOff === null;
   const fail = (err: unknown) => {
     setCorrupt(err instanceof ApiError && err.code === "local_corrupt");
+    if (err instanceof KeyFileNeeded) {
+      setAskKeyFile(true);
+      rememberKeyFile(path, true);
+    }
     setError(errorMessage(err));
     setBusy(false);
   };
@@ -222,8 +229,10 @@ function UnlockForm({ path, onBack, onSession, onBiometric, onOpenCopy }: { path
     setBusy(true);
     setError(null);
     try {
-      const s = await openLocal(tauriHost, path, password);
+      const s = await openLocal(tauriHost, path, password, keyFile);
       rememberCoffre(path);
+      rememberKeyFile(path, !!keyFile);
+      keyFile?.fill(0);
       onSession(s);
     } catch (err) {
       fail(err);
@@ -262,6 +271,7 @@ function UnlockForm({ path, onBack, onSession, onBiometric, onOpenCopy }: { path
           <span className="field-label">{t("Mot de passe maître")}</span>
           <PasswordInput value={password} onChange={setPassword} autoComplete="current-password" autoFocus={bio === null || !bioReady} />
         </label>
+        {askKeyFile && <KeyFileField value={keyFile} onChange={setKeyFile} />}
         {hint && <p className="callout flex items-center gap-2 text-[13px]"><IconFingerprint size={16} className="shrink-0 text-[var(--c-text-muted)]" /><span className="min-w-0 flex-1">{hint}</span></p>}
         {error && <p className="callout callout-danger">{error}</p>}
         {corrupt && (
@@ -270,6 +280,9 @@ function UnlockForm({ path, onBack, onSession, onBiometric, onOpenCopy }: { path
             <LocalBackups path={path} onError={setError} onRestored={onOpenCopy} />
           </div>
         )}
+        {/* Le champ du fichier clé vient d'un souvenir (`needsKeyFile`) : il
+            ne bloque pas — le fichier a pu être retiré depuis, et sinon
+            l'ouverture le redemande tout de suite (`KeyFileNeeded`). */}
         <button type="submit" disabled={!password || busy} className={`btn btn-lg w-full ${bioReady ? "btn-secondary" : "btn-primary"}`}>{busy && !bioReady ? t("Déverrouillage…") : t("Déverrouiller")}</button>
       </form>
     </AuthShell>
@@ -320,6 +333,8 @@ function ServerLocked({ userId, email, onSession, onPassword }: { userId: string
 function CreateForm({ path, onBack, onSession }: { path: string; onBack: () => void; onSession: (s: SessionState) => void }) {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [withKeyFile, setWithKeyFile] = useState(false);
+  const [keyFile, setKeyFile] = useState<Uint8Array | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const tooShort = password.length > 0 && password.length < 12;
@@ -330,8 +345,10 @@ function CreateForm({ path, onBack, onSession }: { path: string; onBack: () => v
     setBusy(true);
     setError(null);
     try {
-      const s = await createLocal(tauriHost, path, password);
+      const s = await createLocal(tauriHost, path, password, withKeyFile ? keyFile : null);
       rememberCoffre(path);
+      rememberKeyFile(path, withKeyFile && !!keyFile);
+      keyFile?.fill(0);
       onSession(s);
     } catch (err) {
       setError(errorMessage(err));
@@ -352,6 +369,11 @@ function CreateForm({ path, onBack, onSession }: { path: string; onBack: () => v
           <PasswordInput value={confirm} onChange={setConfirm} autoComplete="new-password" />
           {mismatch && <span className="help-text mt-1.5 block text-[var(--c-warn-text)]">{t("Les deux saisies diffèrent.")}</span>}
         </label>
+        {withKeyFile ? (
+          <KeyFileField value={keyFile} onChange={setKeyFile} create defaultName={`${coffreName(path)}.keyx`} />
+        ) : (
+          <button type="button" onClick={() => setWithKeyFile(true)} className="btn btn-ghost btn-sm self-start">{t("Ajouter un fichier clé")}</button>
+        )}
         <div className="callout callout-warn flex items-center gap-2">
           <span className="min-w-0 flex-1">{t("Mot de passe perdu = coffre perdu.")}</span>
           <InfoTip label={t("Pourquoi")} align="right" items={[
@@ -360,7 +382,7 @@ function CreateForm({ path, onBack, onSession }: { path: string; onBack: () => v
           ]} />
         </div>
         {error && <p className="callout callout-danger">{error}</p>}
-        <button type="submit" disabled={!password || password !== confirm || busy} className="btn btn-primary btn-lg w-full">{busy ? t("Création…") : t("Créer le coffre")}</button>
+        <button type="submit" disabled={!password || password !== confirm || (withKeyFile && !keyFile) || busy} className="btn btn-primary btn-lg w-full">{busy ? t("Création…") : t("Créer le coffre")}</button>
       </form>
     </AuthShell>
   );

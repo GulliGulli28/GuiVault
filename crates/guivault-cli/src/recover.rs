@@ -127,11 +127,16 @@ struct Wrapped {
 
 impl Wrapped {
     fn unlock(&self, password: &str) -> Result<gc::UnlockedAccount> {
-        // `prepare_login` refuse des paramètres hors bornes : un fichier
+        self.unlock_with(password, None)
+    }
+
+    /// `key_file` : les 32 octets du fichier clé d'un coffre local.
+    fn unlock_with(&self, password: &str, key_file: Option<&[u8; gc::KEY_LEN]>) -> Result<gc::UnlockedAccount> {
+        // `MasterKey::derive` refuse des paramètres hors bornes : un fichier
         // trafiqué ne fait pas dériver une clé au rabais.
-        let login = gc::prepare_login(password, &self.kdf_salt, self.kdf)?;
+        let master = gc::MasterKey::derive(password, &self.kdf_salt, self.kdf)?;
         gc::unlock_account(
-            &login.stretched_key,
+            &master.stretched_key_for(key_file),
             &self.protected_user_key,
             &self.protected_private_key,
         )
@@ -225,6 +230,9 @@ struct LocalAccountFile {
     protected_user_key: Vec<u8>,
     #[serde(with = "b64")]
     protected_private_key: Vec<u8>,
+    /// La user key demande aussi le fichier clé (format 2).
+    #[serde(default)]
+    key_file: bool,
 }
 
 #[derive(Deserialize)]
@@ -259,10 +267,12 @@ struct LocalItemFile {
     deleted_at: Option<DateTime<Utc>>,
 }
 
-/// Le format de `coffre.json` que ce module connaît.
-const LOCAL_FORMAT: u32 = 1;
+/// Le format de `coffre.json` le plus récent que ce module connaît (2 : à
+/// fichier clé).
+const LOCAL_FORMAT: u32 = 2;
 
-pub fn from_local(dir: &Path, password: &str) -> Result<Recovered> {
+/// `key_file` : le contenu du fichier clé, pour un coffre qui en demande un.
+pub fn from_local(dir: &Path, password: &str, key_file: Option<&[u8]>) -> Result<Recovered> {
     let path = dir.join("coffre.json");
     let text = std::fs::read_to_string(&path).with_context(|| format!("lecture de {}", path.display()))?;
     let coffre: CoffreFile = serde_json::from_str(&text).with_context(|| format!("{} illisible", path.display()))?;
@@ -273,13 +283,23 @@ pub fn from_local(dir: &Path, password: &str) -> Result<Recovered> {
             coffre.format
         );
     }
+    let key = match (coffre.account.key_file, key_file) {
+        (true, None) => bail!("ce coffre s'ouvre avec le mot de passe et son fichier clé : --key-file FICHIER"),
+        (false, Some(_)) => bail!("ce coffre n'a pas de fichier clé : retirez --key-file"),
+        (true, Some(bytes)) => Some(gc::key_file_key(bytes)?),
+        (false, None) => None,
+    };
     let account = Wrapped {
         kdf: coffre.account.kdf,
         kdf_salt: coffre.account.kdf_salt,
         protected_user_key: coffre.account.protected_user_key,
         protected_private_key: coffre.account.protected_private_key,
     }
-    .unlock(password)?;
+    .unlock_with(password, key.as_ref())
+    .map_err(|e| match key {
+        Some(_) => anyhow!("mot de passe ou fichier clé incorrect (ou fichier altéré)"),
+        None => e,
+    })?;
     let mut cache = Cache::default();
     for v in coffre.vaults {
         let items = v
@@ -337,7 +357,7 @@ pub fn from_local(dir: &Path, password: &str) -> Result<Recovered> {
 /// seulement, aucun nom qui sorte du dossier —, lue comme un coffre local,
 /// puis effacée. Le coffre est à la racine de l'archive ou dans son seul
 /// dossier.
-pub fn from_archive(file: &Path, password: &str) -> Result<Recovered> {
+pub fn from_archive(file: &Path, password: &str, key_file: Option<&[u8]>) -> Result<Recovered> {
     let f = std::fs::File::open(file).with_context(|| format!("lecture de {}", file.display()))?;
     let mut zip = zip::ZipArchive::new(f).with_context(|| format!("{} : archive illisible", file.display()))?;
     let nanos = std::time::SystemTime::now()
@@ -379,7 +399,7 @@ pub fn from_archive(file: &Path, password: &str) -> Result<Recovered> {
                 _ => bail!("{} : pas de coffre (coffre.json) dans cette archive", file.display()),
             }
         };
-        from_local(&root, password)
+        from_local(&root, password, key_file)
     })();
     let _ = std::fs::remove_dir_all(&tmp);
     result

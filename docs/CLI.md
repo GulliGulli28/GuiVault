@@ -36,7 +36,7 @@ printf %s "$NOUVEAU" | gv set gv://Personnel/GitHub/password
 | `gv completion bash \| zsh \| fish` | le script de complétion — voir « Complétion » |
 | `gv aws credential-process <accès \| réf>` | le JSON attendu par `credential_process` (accès AWS par clés) |
 | `gv git-credential get` | credential helper Git |
-| `gv recover <source> [--email E] [--out DOSSIER] [--password-stdin]` | tout ressortir en clair **sans serveur ni réseau**, d'un coffre local, d'une sauvegarde du serveur ou d'un export — voir « Récupération » |
+| `gv recover <source> [--email E] [--key-file F] [--out DOSSIER] [--password-stdin]` | tout ressortir en clair **sans serveur ni réseau**, d'un coffre local, d'une sauvegarde du serveur ou d'un export — voir « Récupération » |
 
 Sans `GUIVAULT_SESSION`, une commande qui lit demande le mot de passe
 maître si un terminal est là.
@@ -273,13 +273,14 @@ décrits dans [`FORMATS.md`](FORMATS.md) ; le code
 ```bash
 gv recover ~/GuiVault/Maison                                     # un coffre local (son dossier)
 gv recover "Maison.zip"                                          # un coffre exporté de l'application Android
+gv recover ~/GuiVault/Banque --key-file ~/clés/Banque.keyx       # un coffre local à fichier clé
 gv recover guivault-20261025-….jsonl.gz --email vous@example.com  # une sauvegarde du serveur
 gv recover export-chiffré.json --out ./récupéré                   # un export protégé par mot de passe
 ```
 
 | Source | Reconnue à | Mot de passe |
 |---|---|---|
-| Coffre local | un dossier avec `coffre.json`, ou l'archive `.zip` exportée par l'application Android | le mot de passe maître du coffre |
+| Coffre local | un dossier avec `coffre.json`, ou l'archive `.zip` exportée par l'application Android | le mot de passe maître du coffre, et `--key-file` s'il a un fichier clé |
 | Sauvegarde du serveur (`guivault backup`) | le gzip | le mot de passe maître du compte `--email` ; seuls ses vaults sont relus |
 | Export JSON | `"format": "guivault-export-encrypted"` (ou `guivault-export`, en clair : sans mot de passe) | celui de l'export |
 

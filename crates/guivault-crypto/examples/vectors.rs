@@ -101,6 +101,25 @@ fn main() {
     let passkey_blob =
         seal_passkey_user_key(&passkey_key(&prf_output).unwrap(), credential_id, &account.user_key).unwrap();
 
+    // Un fichier clé : les règles de KeePass, et un compte à fichier clé.
+    let generated = generate_key_file();
+    let key_files: Vec<_> = [
+        generated.clone(),
+        vec![0x33u8; 32],
+        "44".repeat(32).into_bytes(),
+        format!(
+            "<KeyFile><Meta><Version>1.00</Version></Meta><Key><Data>{}</Data></Key></KeyFile>",
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [0x22u8; 32])
+        )
+        .into_bytes(),
+        b"n'importe quel fichier \xff".to_vec(),
+    ]
+    .iter()
+    .map(|f| json!({ "file": hex(f), "key": hex(&key_file_key(f).unwrap()) }))
+    .collect();
+    let kf = key_file_key(&generated).unwrap();
+    let (kf_material, kf_account) = create_account_with(password, Some(&kf)).unwrap();
+
     let v = json!({
         "kdf": {
             "password": password,
@@ -172,6 +191,19 @@ fn main() {
             "credential_id": hex(credential_id),
             "user_key": hex(account.user_key.as_bytes()),
             "blob": hex(&passkey_blob),
+        },
+        "key_file": {
+            "files": key_files,
+            "stretched_key": hex(master.stretched_key_with_key_file(&kf).as_bytes()),
+            "key": hex(&kf),
+            "account": {
+                "password": password,
+                "kdf": kf_material.kdf,
+                "kdf_salt": hex(&kf_material.kdf_salt),
+                "protected_user_key": hex(&kf_material.protected_user_key),
+                "protected_private_key": hex(&kf_material.protected_private_key),
+                "user_key": hex(kf_account.user_key.as_bytes()),
+            },
         },
         "manifest": {
             "vault_key": hex(vault_key.as_bytes()),
