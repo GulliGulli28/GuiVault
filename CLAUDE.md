@@ -52,7 +52,8 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
   `recover.rs` = `gv recover`, lit coffre local, sauvegarde du serveur et
   export **sans serveur**, d'après `docs/FORMATS.md` ; `store.rs` ce qui est gardé
   sur le disque, `vault.rs` les champs lus (et écrits) génériquement dans le JSON des
-  items) et `main.rs` (arguments à la main, invites sur le terminal). Son
+  items, `completion.rs` les scripts bash/zsh/fish — une commande ou une
+  option nouvelle s'y ajoute) et `main.rs` (arguments à la main, invites sur le terminal). Son
   test `tests/cli.rs` lance un vrai serveur, comme `tests/api.rs`.
 - `crates/guivault-local` — le coffre local de l'app (`docs/APP.md`) : un
   dossier qui garde **exactement ce que garde le serveur** (mêmes types

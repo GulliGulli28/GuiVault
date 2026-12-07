@@ -41,6 +41,9 @@ const HELP: &str = "gv — le coffre GuiVault en ligne de commande
   gv ssh [arguments de ssh…]                 ssh, qui reçoit du coffre le mot de passe de l'hôte et le
                                              code 2FA du moment (identifiant dont une URI a cet hôte) ;
                                              le reste se demande sur le terminal (GIT_SSH_COMMAND=\"gv ssh\")
+  gv completion bash|zsh|fish                 le script de complétion (source <(gv completion bash),
+                                             gv completion fish > ~/.config/fish/completions/gv.fish) ;
+                                             les noms des éléments avec la session de la coquille
   gv aws credential-process <accès|réf>      pour `credential_process` dans ~/.aws/config
   gv git-credential get                      credential helper Git
                                              (git config --global credential.helper '!gv git-credential')
@@ -570,6 +573,19 @@ fn run() -> Result<ExitCode> {
             )?;
             let (vault, name) = guivault_cli::delete(&home, &mut account, &unlocked, &r)?;
             eprintln!("« {name} » ({vault}) est dans la corbeille : il se restaure depuis l'interface web.");
+        }
+        "completion" => {
+            let shell = args.first().map(String::as_str).unwrap_or_default();
+            let script = guivault_cli::completion::script(shell)
+                .ok_or_else(|| anyhow!("gv completion <{}>", guivault_cli::completion::SHELLS.join("|")))?;
+            print!("{script}");
+        }
+        // Pour les scripts de complétion : jamais d'invite ni de réseau.
+        "__complete" => {
+            let what = args.first().map(String::as_str).unwrap_or_default();
+            for n in guivault_cli::completion_names(&home, session_env().as_deref(), what) {
+                println!("{n}");
+            }
         }
         "ssh" => {
             if session_env().is_none() {

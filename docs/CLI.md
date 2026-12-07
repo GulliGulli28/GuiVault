@@ -33,6 +33,7 @@ printf %s "$NOUVEAU" | gv set gv://Personnel/GitHub/password
 | `gv attachment list <réf \| élément> [--vault V]` | les pièces jointes d'un élément (nom, taille, id) |
 | `gv attachment get <réf \| élément> [pièce jointe] [--vault V] [-o fichier \| -]` | la télécharge et la déchiffre : par défaut un fichier à son nom dans le dossier courant (`0600`, jamais par-dessus un existant), `-o -` sur la sortie ; `gv://vault/élément/pièce jointe` marche aussi |
 | `gv ssh [arguments de ssh…]` | `ssh`, à qui le coffre donne le mot de passe de l'hôte et le code 2FA du moment — voir « SSH » |
+| `gv completion bash \| zsh \| fish` | le script de complétion — voir « Complétion » |
 | `gv aws credential-process <accès \| réf>` | le JSON attendu par `credential_process` (accès AWS par clés) |
 | `gv git-credential get` | credential helper Git |
 | `gv recover <source> [--email E] [--out DOSSIER] [--password-stdin]` | tout ressortir en clair **sans serveur ni réseau**, d'un coffre local, d'une sauvegarde du serveur ou d'un export — voir « Récupération » |
@@ -182,6 +183,20 @@ OpenSSH (`user@hôte's password: `, `(user@hôte) <question du serveur>`).
 
 Sans session (`eval "$(gv unlock)"`), le mot de passe maître est demandé à
 chaque question.
+
+### Complétion
+
+```bash
+source <(gv completion bash)                              # dans ~/.bashrc
+source <(gv completion zsh)                               # dans ~/.zshrc, après compinit
+gv completion fish > ~/.config/fish/completions/gv.fish   # remplace celle du « gv » de GhostView
+```
+
+Commandes, options, types de `gv create`, et les noms des éléments et des
+vaults (`--vault`). Les noms viennent de `gv __complete items|vaults`, qui
+ne lit que le cache avec la session de la coquille : sans réseau, sans
+invite, et rien sans `GUIVAULT_SESSION`. Après `gv ssh` et `gv run … --`,
+la complétion de la commande lancée.
 
 ## Sécurité
 

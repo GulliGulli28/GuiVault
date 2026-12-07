@@ -10,6 +10,7 @@
 //! secret se lit alors depuis le cache. `gv set` écrit un champ, comme le
 //! ferait l'interface web : toujours d'après le serveur, jamais le cache.
 pub mod api;
+pub mod completion;
 pub mod recover;
 pub mod store;
 pub mod vault;
@@ -636,6 +637,33 @@ pub fn set(
     // Le cache suit ; s'il ne peut pas, la prochaine lecture le relira.
     let _ = sync(home, account);
     Ok(out)
+}
+
+/// Les noms que la complétion propose (`gv __complete items|vaults`) : lus
+/// dans le cache avec la session donnée, sans réseau ni invite. Rien sans
+/// session ou sans cache.
+pub fn completion_names(home: &Home, session: Option<&str>, what: &str) -> Vec<String> {
+    let Some(session) = session else {
+        return Vec::new();
+    };
+    let (Ok((_, unlocked)), Ok(Some(cache))) = (unlocked(home, Some(session), None), home.cache()) else {
+        return Vec::new();
+    };
+    let opened = vault::open(&unlocked, &cache);
+    let mut names: Vec<String> = match what {
+        "items" => opened
+            .entries
+            .iter()
+            .filter(|e| e.kind != "group" && e.kind != "icon")
+            .map(|e| e.name.clone())
+            .collect(),
+        "vaults" => opened.vaults.iter().map(|v| v.name.clone()).collect(),
+        _ => Vec::new(),
+    };
+    names.retain(|n| !n.is_empty() && !n.contains('\n'));
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// Ce que `create` a fait.

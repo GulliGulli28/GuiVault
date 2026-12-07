@@ -221,7 +221,8 @@ paramètres ou formats anciens.
   `gv delete` (corbeille). `gv ssh` répond aux questions de ssh (mot de
   passe de l'hôte, code TOTP du moment, le reste sur le terminal), essayé
   contre un vrai sshd à 2FA (PAM, Google Authenticator : test ignoré
-  `gv_ssh_against_a_real_server`). Reste : la complétion.
+  `gv_ssh_against_a_real_server`). Complétion bash, zsh et fish (noms des
+  éléments par le cache, sans réseau). Reste : PowerShell.
 - [ ] Runbooks et snippets qui **référencent des secrets**, résolus au
   moment de l'exécution.
 - [x] **Mode voyage** (payant chez 1Password) : en voyage, le compte ne

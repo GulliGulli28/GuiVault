@@ -399,6 +399,21 @@ fn gv_end_to_end() {
     };
     assert_eq!(gv(&["get", "gv://Personnel/GitHub/password", "-n"], &[]).1, "gh-pass");
 
+    // Complétion : les noms avec la session, rien sans (ni invite, ni erreur).
+    let (ok, names, _) = gv(&["__complete", "items"], &[]);
+    assert!(
+        ok && names.lines().any(|l| l == "GitLab interne") && names.lines().any(|l| l == "GitHub"),
+        "{names}"
+    );
+    assert_eq!(gv(&["__complete", "vaults"], &[]).1, "Personnel\n");
+    let (ok, names, err) = gv(&["__complete", "items"], &[("GUIVAULT_SESSION", "")]);
+    assert!(ok && names.is_empty() && err.is_empty(), "{names}{err}");
+    for shell in ["bash", "zsh", "fish"] {
+        let (ok, script, _) = gv(&["completion", shell], &[]);
+        assert!(ok && script.contains("gv __complete"), "{shell}");
+    }
+    assert!(!gv(&["completion", "tcsh"], &[]).0);
+
     // `gv ssh` : ssh (ici un faux, qui pose les questions d'OpenSSH à son
     // askpass) reçoit le code 2FA et le mot de passe de l'hôte.
     let fake_ssh = dir.join("fake-ssh");
