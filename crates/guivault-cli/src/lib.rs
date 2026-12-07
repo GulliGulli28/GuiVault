@@ -1025,6 +1025,135 @@ pub fn aws_credential_process(opened: &Opened, target: &str) -> Result<String> {
     Ok(serde_json::json!({ "Version": 1, "AccessKeyId": id, "SecretAccessKey": secret }).to_string())
 }
 
+// ─── SSH : répondre aux questions de ssh (`gv ssh`) ──────────────────────────
+
+/// Ce que ssh demande, d'après le texte de sa question (formats d'OpenSSH :
+/// `user@hôte's password: `, et `(user@hôte) <question du serveur>` pour
+/// l'authentification interactive, où vivent les codes 2FA).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SshPrompt {
+    Password { user: String, host: String },
+    Code { user: String, host: String },
+}
+
+pub fn parse_ssh_prompt(prompt: &str) -> Option<SshPrompt> {
+    if let Some(rest) = prompt
+        .strip_suffix("'s password: ")
+        .or_else(|| prompt.strip_suffix("'s password:"))
+        && let Some((user, host)) = rest.rsplit_once('@')
+    {
+        return Some(SshPrompt::Password {
+            user: user.to_string(),
+            host: host.to_string(),
+        });
+    }
+    let inner = prompt.strip_prefix('(')?;
+    let (who, question) = inner.split_once(") ")?;
+    let (user, host) = who.rsplit_once('@')?;
+    let (user, host) = (user.to_string(), host.to_string());
+    let q = question.to_lowercase();
+    let any = |words: &[&str]| words.iter().any(|w| q.contains(w));
+    // « One-time password (OATH) » (pam_oath) est un code : les marqueurs
+    // d'un code à usage unique d'abord, puis le mot de passe, puis « code ».
+    if any(&[
+        "one-time",
+        "one time",
+        "otp",
+        "verification",
+        "2fa",
+        "authenticator",
+        "oath",
+    ]) {
+        return Some(SshPrompt::Code { user, host });
+    }
+    if any(&["password", "mot de passe"]) {
+        return Some(SshPrompt::Password { user, host });
+    }
+    any(&["code", "token", "jeton"]).then_some(SshPrompt::Code { user, host })
+}
+
+/// La réponse de `gv` à une question de ssh, et d'où elle vient.
+#[derive(Debug)]
+pub struct SshAnswer {
+    pub value: String,
+    /// L'élément qui la donne.
+    pub item: String,
+    /// « mot de passe » ou « code 2FA ».
+    pub what: &'static str,
+}
+
+/// Le nom d'hôte d'une URI d'identifiant (`ssh://bastion.example:2222`,
+/// `https://…`, ou `hôte[:port]` sans schéma), sans le port.
+fn uri_hostname(u: &str) -> Option<String> {
+    let parsed = if u.contains("://") {
+        url::Url::parse(u)
+    } else {
+        url::Url::parse(&format!("ssh://{u}"))
+    };
+    parsed.ok()?.host_str().map(str::to_lowercase)
+}
+
+/// Répond à une question de ssh avec le coffre : le mot de passe d'un hôte
+/// (`host`, son adresse et son utilisateur) ou d'un identifiant dont une
+/// URI a cet hôte ; le code TOTP du moment d'un identifiant de cet hôte.
+/// L'utilisateur doit correspondre, sauf élément sans utilisateur. Le
+/// premier par nom ; `None` : rien dans le coffre, ssh demande lui-même.
+pub fn ssh_answer(opened: &Opened, prompt: &SshPrompt) -> Result<Option<SshAnswer>> {
+    let (user, host, code) = match prompt {
+        SshPrompt::Password { user, host } => (user, host.to_lowercase(), false),
+        SshPrompt::Code { user, host } => (user, host.to_lowercase(), true),
+    };
+    let same_user = |u: &Value| u.as_str().is_none_or(|u| u.is_empty() || u == user);
+    let mut hosts: Vec<(String, String)> = Vec::new();
+    let mut logins: Vec<(String, String)> = Vec::new();
+    for e in &opened.entries {
+        let (e, _) = opened.for_use(e);
+        let Some(ent) = vault::entity(&e.payload) else { continue };
+        match e.kind.as_str() {
+            "host" if !code => {
+                let password = e.payload["secrets"]["password"].as_str().unwrap_or_default();
+                if ent["address"].as_str().is_some_and(|a| a.eq_ignore_ascii_case(&host))
+                    && same_user(&ent["username"])
+                    && !password.is_empty()
+                {
+                    hosts.push((e.name.clone(), password.to_string()));
+                }
+            }
+            "login" => {
+                let matches = ent["uris"].as_array().is_some_and(|us| {
+                    us.iter()
+                        .filter_map(|u| u["uri"].as_str())
+                        .any(|u| uri_hostname(u).as_deref() == Some(host.as_str()))
+                });
+                let field = if code { "totp" } else { "password" };
+                let value = ent[field].as_str().unwrap_or_default();
+                if matches && same_user(&ent["username"]) && !value.is_empty() {
+                    logins.push((e.name.clone(), value.to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
+    hosts.sort();
+    logins.sort();
+    let Some((item, value)) = hosts.into_iter().chain(logins).next() else {
+        return Ok(None);
+    };
+    Ok(Some(if code {
+        SshAnswer {
+            value: vault::totp_now(&value)?,
+            item,
+            what: "code 2FA",
+        }
+    } else {
+        SshAnswer {
+            value,
+            item,
+            what: "mot de passe",
+        }
+    }))
+}
+
 /// `git credential get` : l'identifiant du coffre dont une URI correspond à
 /// l'hôte demandé (et au protocole, et à l'utilisateur s'il est donné).
 /// `None` : rien — Git passe au helper suivant, ou demande.
@@ -1074,6 +1203,99 @@ pub fn git_credential(opened: &Opened, input: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ssh_prompts_as_openssh_writes_them() {
+        let pw = |u: &str, h: &str| SshPrompt::Password {
+            user: u.into(),
+            host: h.into(),
+        };
+        let code = |u: &str, h: &str| SshPrompt::Code {
+            user: u.into(),
+            host: h.into(),
+        };
+        assert_eq!(
+            parse_ssh_prompt("alice@bastion.example's password: "),
+            Some(pw("alice", "bastion.example"))
+        );
+        assert_eq!(
+            parse_ssh_prompt("(alice@10.0.0.4) Password: "),
+            Some(pw("alice", "10.0.0.4"))
+        );
+        assert_eq!(
+            parse_ssh_prompt("(bob@b.example) Verification code: "),
+            Some(code("bob", "b.example"))
+        );
+        assert_eq!(
+            parse_ssh_prompt("(bob@b.example) One-time password (OATH) for `bob': "),
+            Some(code("bob", "b.example"))
+        );
+        assert_eq!(
+            parse_ssh_prompt("(bob@b.example) Passcode or option (1-3): "),
+            Some(code("bob", "b.example"))
+        );
+        assert_eq!(
+            parse_ssh_prompt("Enter passphrase for key '/home/a/.ssh/id_ed25519': "),
+            None
+        );
+        assert_eq!(
+            parse_ssh_prompt("Are you sure you want to continue connecting (yes/no/[fingerprint])? "),
+            None
+        );
+        assert_eq!(parse_ssh_prompt("(bob@b.example) Favourite colour? "), None);
+        assert_eq!(
+            uri_hostname("ssh://Bastion.example:2222").as_deref(),
+            Some("bastion.example")
+        );
+        assert_eq!(
+            uri_hostname("gitlab.corp.example:8443").as_deref(),
+            Some("gitlab.corp.example")
+        );
+    }
+
+    #[test]
+    fn ssh_answers_from_hosts_then_logins() {
+        let entry = |kind: &str, name: &str, payload: Value| vault::Entry {
+            vault: 0,
+            id: Uuid::new_v4(),
+            kind: kind.into(),
+            name: name.into(),
+            payload,
+        };
+        let opened = Opened {
+            vaults: vec![vault::OpenVault {
+                id: Uuid::new_v4(),
+                name: "Personnel".into(),
+                kind: guivault_protocol::VaultKind::Personal,
+            }],
+            entries: vec![
+                entry(
+                    "login",
+                    "Bastion web",
+                    serde_json::json!({ "kind": "login", "login": { "id": "l", "name": "Bastion web",
+                        "username": "", "password": "web-pass", "uris": [{ "uri": "ssh://bastion.example:2222" }],
+                        "totp": "JBSWY3DPEHPK3PXP" } }),
+                ),
+                entry(
+                    "host",
+                    "Bastion",
+                    serde_json::json!({ "kind": "host", "host": { "id": "h", "label": "Bastion",
+                        "address": "Bastion.example", "username": "ops" }, "secrets": { "password": "host-pass" } }),
+                ),
+            ],
+            warnings: vec![],
+            problems: vec![],
+            counters: Default::default(),
+        };
+        let ask = |p: &str| ssh_answer(&opened, &parse_ssh_prompt(p).unwrap()).unwrap();
+        let a = ask("ops@bastion.example's password: ").unwrap();
+        assert_eq!((a.value.as_str(), a.item.as_str()), ("host-pass", "Bastion"));
+        // Un autre utilisateur : l'hôte est à « ops », l'identifiant à tous.
+        assert_eq!(ask("root@bastion.example's password: ").unwrap().value, "web-pass");
+        let code = ask("(root@bastion.example) Verification code: ").unwrap();
+        assert_eq!((code.value.len(), code.what), (6, "code 2FA"));
+        assert!(ask("ops@ailleurs.example's password: ").is_none());
+    }
 
     #[test]
     fn generated_passwords_have_every_class() {

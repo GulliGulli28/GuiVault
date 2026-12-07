@@ -32,6 +32,7 @@ printf %s "$NOUVEAU" | gv set gv://Personnel/GitHub/password
 | `gv run [--env-file F]… -- cmd…` | lance `cmd` avec les variables dont la valeur est une référence `gv://` remplacées par le secret |
 | `gv attachment list <réf \| élément> [--vault V]` | les pièces jointes d'un élément (nom, taille, id) |
 | `gv attachment get <réf \| élément> [pièce jointe] [--vault V] [-o fichier \| -]` | la télécharge et la déchiffre : par défaut un fichier à son nom dans le dossier courant (`0600`, jamais par-dessus un existant), `-o -` sur la sortie ; `gv://vault/élément/pièce jointe` marche aussi |
+| `gv ssh [arguments de ssh…]` | `ssh`, à qui le coffre donne le mot de passe de l'hôte et le code 2FA du moment — voir « SSH » |
 | `gv aws credential-process <accès \| réf>` | le JSON attendu par `credential_process` (accès AWS par clés) |
 | `gv git-credential get` | credential helper Git |
 | `gv recover <source> [--email E] [--out DOSSIER] [--password-stdin]` | tout ressortir en clair **sans serveur ni réseau**, d'un coffre local, d'une sauvegarde du serveur ou d'un export — voir « Récupération » |
@@ -154,6 +155,33 @@ git config --global credential.helper '!gv git-credential'
 Git demande `host` (et le port), `protocol`, parfois `username` : `gv`
 répond avec l'identifiant dont une URI a cet hôte ; `store` et `erase` ne
 font rien (le coffre s'écrit ailleurs).
+
+### SSH
+
+```bash
+gv ssh ops@bastion.example                  # le mot de passe et le code 2FA viennent du coffre
+GIT_SSH_COMMAND="gv ssh" git pull           # pareil pour Git par SSH
+```
+
+`gv ssh` lance `ssh` (ou `GV_SSH`) avec ses arguments, en se donnant comme
+son askpass (`SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE=force`, OpenSSH ≥ 8.4) :
+chaque question de ssh passe par `gv`, qui la reconnaît au texte qu'écrit
+OpenSSH (`user@hôte's password: `, `(user@hôte) <question du serveur>`).
+
+- Un mot de passe : celui d'un hôte du coffre (adresse et utilisateur) ou
+  d'un identifiant dont une URI a cet hôte (`ssh://bastion.example`,
+  `bastion.example:2222` — le port ne compte pas).
+- Un code (« Verification code », « One-time password », Duo, pam_oath…) :
+  le code TOTP du moment d'un identifiant dont une URI a cet hôte.
+- L'utilisateur doit être le même, sauf élément sans utilisateur. Plusieurs :
+  le premier par nom, les hôtes avant les identifiants. La sortie d'erreur
+  dit quel élément a répondu.
+- Le reste (empreinte d'un nouvel hôte, phrase de passe d'une clé, question
+  inconnue, rien dans le coffre) est demandé sur le terminal, comme ssh
+  l'aurait fait.
+
+Sans session (`eval "$(gv unlock)"`), le mot de passe maître est demandé à
+chaque question.
 
 ## Sécurité
 

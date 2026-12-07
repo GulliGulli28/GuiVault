@@ -38,6 +38,9 @@ const HELP: &str = "gv — le coffre GuiVault en ligne de commande
   gv attachment get <réf|élément> [pièce jointe] [--vault V] [-o fichier|-]
                                              la télécharger et la déchiffrer (par défaut : un fichier
                                              à son nom ici, jamais par-dessus un existant ; -o - : la sortie)
+  gv ssh [arguments de ssh…]                 ssh, qui reçoit du coffre le mot de passe de l'hôte et le
+                                             code 2FA du moment (identifiant dont une URI a cet hôte) ;
+                                             le reste se demande sur le terminal (GIT_SSH_COMMAND=\"gv ssh\")
   gv aws credential-process <accès|réf>      pour `credential_process` dans ~/.aws/config
   gv git-credential get                      credential helper Git
                                              (git config --global credential.helper '!gv git-credential')
@@ -229,6 +232,66 @@ fn read_new_secret(label: &str, tty: bool) -> Result<String> {
     Ok(first)
 }
 
+/// `gv` en askpass de ssh (`gv ssh`) : ce que le coffre sait (mot de passe,
+/// code 2FA de l'hôte) va sur la sortie, et la sortie d'erreur dit d'où ;
+/// le reste (empreinte d'un hôte, phrase de passe d'une clé, question
+/// inconnue) est demandé sur le terminal, comme ssh l'aurait fait.
+fn askpass(home: &Home, prompt: &str) -> Result<ExitCode> {
+    let kind = std::env::var("SSH_ASKPASS_PROMPT").unwrap_or_default();
+    if kind.is_empty()
+        && let Some(q) = guivault_cli::parse_ssh_prompt(prompt)
+    {
+        match open(home).and_then(|o| guivault_cli::ssh_answer(&o, &q)) {
+            Ok(Some(a)) => {
+                eprintln!("gv : {} de « {} »", a.what, a.item);
+                println!("{}", a.value);
+                return Ok(ExitCode::SUCCESS);
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("gv : {e:#}"),
+        }
+    }
+    // `confirm` : oui ou non ; `none` : un message à montrer, sans réponse.
+    let echo = kind == "confirm" || kind == "none" || prompt.contains("(yes/no");
+    let answer = if echo {
+        let mut tty = terminal_rw()?;
+        write!(tty.1, "{prompt}")?;
+        tty.1.flush()?;
+        if kind == "none" {
+            writeln!(tty.1)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        let mut line = String::new();
+        std::io::BufRead::read_line(&mut tty.0, &mut line)?;
+        line.trim_end_matches(['\r', '\n']).to_string()
+    } else {
+        Terminal.password(prompt)?
+    };
+    if kind == "confirm" {
+        let yes = matches!(answer.trim().to_lowercase().as_str(), "y" | "yes" | "o" | "oui");
+        return Ok(if yes { ExitCode::SUCCESS } else { ExitCode::FAILURE });
+    }
+    println!("{answer}");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Le terminal en lecture et en écriture, même quand l'entrée et la sortie
+/// sont celles de ssh.
+fn terminal_rw() -> Result<(std::io::BufReader<std::fs::File>, std::fs::File)> {
+    #[cfg(unix)]
+    let (r, w) = (
+        std::fs::File::open("/dev/tty"),
+        std::fs::OpenOptions::new().write(true).open("/dev/tty"),
+    );
+    #[cfg(windows)]
+    let (r, w) = (
+        std::fs::File::open("CONIN$"),
+        std::fs::OpenOptions::new().write(true).open("CONOUT$"),
+    );
+    let (r, w) = (r.context("pas de terminal")?, w.context("pas de terminal")?);
+    Ok((std::io::BufReader::new(r), w))
+}
+
 /// Les vaults ouverts, cache à jour si possible. Sans session, le mot de
 /// passe est demandé si un terminal est là.
 fn open(home: &Home) -> Result<Opened> {
@@ -254,6 +317,12 @@ fn run() -> Result<ExitCode> {
     };
     let args = &argv[1..];
     let home = Home::default_dir()?;
+    // Lancé par ssh comme son askpass (`gv ssh`) : la question en argument,
+    // la réponse sur la sortie. Une question contient une espace, jamais
+    // une commande de gv.
+    if std::env::var_os("GV_ASKPASS").is_some() && args.is_empty() && cmd.contains(' ') {
+        return askpass(&home, cmd);
+    }
     match cmd.as_str() {
         "help" | "--help" | "-h" => println!("{HELP}"),
         "--version" | "version" => println!("gv {}", env!("CARGO_PKG_VERSION")),
@@ -501,6 +570,24 @@ fn run() -> Result<ExitCode> {
             )?;
             let (vault, name) = guivault_cli::delete(&home, &mut account, &unlocked, &r)?;
             eprintln!("« {name} » ({vault}) est dans la corbeille : il se restaure depuis l'interface web.");
+        }
+        "ssh" => {
+            if session_env().is_none() {
+                eprintln!(
+                    "gv : pas de session (eval \"$(gv unlock)\") : le mot de passe maître sera demandé à chaque \
+                     question de ssh."
+                );
+            }
+            let program = std::env::var("GV_SSH").unwrap_or_else(|_| "ssh".into());
+            let exe = std::env::current_exe().context("chemin de gv")?;
+            let status = std::process::Command::new(&program)
+                .args(args)
+                .env("SSH_ASKPASS", exe)
+                .env("SSH_ASKPASS_REQUIRE", "force")
+                .env("GV_ASKPASS", "1")
+                .status()
+                .with_context(|| format!("lancement de {program}"))?;
+            return Ok(ExitCode::from(status.code().unwrap_or(1).clamp(0, 255) as u8));
         }
         "set" => {
             let a = parse(

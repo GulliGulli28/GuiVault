@@ -218,8 +218,10 @@ paramètres ou formats anciens.
   tourner le même jeton. `gv set --generate` tire la valeur comme le
   générateur web. Les références `{REF:…}` sont résolues. `gv create`
   (sept types de secrets, secret lu, demandé ou tiré au hasard) et
-  `gv delete` (corbeille). Reste : les codes TOTP à la volée pour un `ssh`,
-  la complétion.
+  `gv delete` (corbeille). `gv ssh` répond aux questions de ssh (mot de
+  passe de l'hôte, code TOTP du moment, le reste sur le terminal), essayé
+  contre un vrai sshd à 2FA (PAM, Google Authenticator : test ignoré
+  `gv_ssh_against_a_real_server`). Reste : la complétion.
 - [ ] Runbooks et snippets qui **référencent des secrets**, résolus au
   moment de l'exécution.
 - [x] **Mode voyage** (payant chez 1Password) : en voyage, le compte ne

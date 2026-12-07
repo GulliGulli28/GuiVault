@@ -398,6 +398,37 @@ fn gv_end_to_end() {
         )
     };
     assert_eq!(gv(&["get", "gv://Personnel/GitHub/password", "-n"], &[]).1, "gh-pass");
+
+    // `gv ssh` : ssh (ici un faux, qui pose les questions d'OpenSSH à son
+    // askpass) reçoit le code 2FA et le mot de passe de l'hôte.
+    let fake_ssh = dir.join("fake-ssh");
+    std::fs::write(
+        &fake_ssh,
+        "#!/bin/sh\n\"$SSH_ASKPASS\" \"(alice@github.com) Verification code: \" || exit 9\n\
+         \"$SSH_ASKPASS\" \"bob@gitlab.corp.example's password: \" || exit 9\n\
+         echo \"args=$*|$SSH_ASKPASS_REQUIRE\"\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake_ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let (ok, out, err) = gv(
+            &["ssh", "-p", "22", "alice@github.com"],
+            &[("GV_SSH", fake_ssh.to_str().unwrap())],
+        );
+        assert!(ok, "{err}");
+        let lines: Vec<&str> = out.lines().collect();
+        assert!(
+            lines[0].len() == 6 && lines[0].chars().all(|c| c.is_ascii_digit()),
+            "{out}"
+        );
+        assert_eq!(lines[1..], ["gl-pass", "args=-p 22 alice@github.com|force"]);
+        assert!(
+            err.contains("code 2FA de « GitHub »") && err.contains("mot de passe de « GitLab interne »"),
+            "{err}"
+        );
+    }
     let (ok, out, err) = gv(
         &["run", "--", "sh", "-c", "printf '%s|%s' \"$DB\" \"$PLAIN\""],
         &[("DB", "gv://Stripe"), ("PLAIN", "x")],
@@ -1377,5 +1408,70 @@ fn gv_writes_a_field() {
     assert!(err.to_string().contains("manifeste"), "{err}");
     assert_eq!(served(github).revision, rev);
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `gv ssh` contre un vrai sshd à 2FA (mot de passe puis code TOTP, PAM
+/// et Google Authenticator), si `GV_TEST_SSHD=hôte:port` le donne : un
+/// utilisateur `ops`, mot de passe `ops-pass-123`, secret TOTP
+/// `JBSWY3DPEHPK3PXP`. Un conteneur Alpine qui le fait :
+/// `openssh-server-pam google-authenticator`, `/etc/pam.d/sshd` =
+/// `pam_unix` puis `pam_google_authenticator`, `AuthenticationMethods
+/// keyboard-interactive` ; puis
+/// `GV_TEST_SSHD=127.0.0.1:2222 cargo test -p guivault-cli -- --ignored`.
+#[test]
+#[ignore = "demande un sshd à 2FA (GV_TEST_SSHD)"]
+fn gv_ssh_against_a_real_server() {
+    let Ok(target) = std::env::var("GV_TEST_SSHD") else {
+        return;
+    };
+    let (host, port) = target.rsplit_once(':').expect("hôte:port");
+    let Some(server) = Server::start() else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("gv-test-{}", Uuid::new_v4().simple()));
+    let home = Home(dir.clone());
+    let (email, pw) = ("sam@t.io", "cli master password");
+    let (key, vid, token) = seed(&server, email, pw);
+    put_item(
+        &server,
+        &token,
+        &key,
+        vid,
+        "login",
+        "login",
+        json!({ "name": "Bastion", "username": "ops", "password": "ops-pass-123",
+            "uris": [{ "uri": format!("ssh://{host}") }], "totp": "JBSWY3DPEHPK3PXP" }),
+    );
+    let session = guivault_cli::login(&home, &server.root, email, "test", &Fixed(pw)).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "ssh",
+            "-p",
+            port,
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "-o",
+            "LogLevel=ERROR",
+            &format!("ops@{host}"),
+            "echo connecté en tant que $(whoami)",
+        ])
+        .env("GV_HOME", &dir)
+        .env("GUIVAULT_SESSION", &session)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let (stdout, stderr) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert!(out.status.success(), "{stdout}{stderr}");
+    assert_eq!(stdout.trim(), "connecté en tant que ops");
+    assert!(
+        stderr.contains("mot de passe de « Bastion »") && stderr.contains("code 2FA de « Bastion »"),
+        "{stderr}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
