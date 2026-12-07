@@ -47,7 +47,8 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
 - `crates/guivault-cli` — `gv`, le coffre en ligne de commande
   (`docs/CLI.md`) : une bibliothèque (`login`, `unlock`, `sync`, `resolve`,
   `aws_credential_process`, `git_credential`, `download_attachment`, `set`
-  — la seule écriture : un champ, avec le manifeste, d'après le serveur ;
+  (un champ), `create`, `delete` — les écritures, toutes par `write` : avec
+  le manifeste, d'après le serveur ;
   `recover.rs` = `gv recover`, lit coffre local, sauvegarde du serveur et
   export **sans serveur**, d'après `docs/FORMATS.md` ; `store.rs` ce qui est gardé
   sur le disque, `vault.rs` les champs lus (et écrits) génériquement dans le JSON des

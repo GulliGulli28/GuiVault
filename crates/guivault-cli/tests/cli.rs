@@ -1142,6 +1142,24 @@ fn gv_writes_a_field() {
         assert!(opened.warnings.is_empty(), "{:?}", opened.warnings);
         guivault_cli::resolve(&opened, &guivault_cli::parse_ref(r).unwrap()).unwrap()
     };
+    // Le contenu d'un item tel que le serveur le sert, déchiffré.
+    let served_payload = |id: Uuid| -> Vec<u8> {
+        let item: Item = reqwest::blocking::Client::new()
+            .get(server.api(&format!("/vaults/{vid}/items/{id}")))
+            .bearer_auth(&token)
+            .send()
+            .unwrap()
+            .json()
+            .unwrap();
+        gc::open_item(
+            &key,
+            &vid.to_string(),
+            &id.to_string(),
+            &item.item_type,
+            &item.ciphertext,
+        )
+        .unwrap()
+    };
     let served = |id: Uuid| -> Item {
         reqwest::blocking::Client::new()
             .get(server.api(&format!("/vaults/{vid}/items/{id}")))
@@ -1283,6 +1301,67 @@ fn gv_writes_a_field() {
     assert!(!ok && err.contains("pas les deux"), "{err}");
     let (ok, _, err) = gv(&["set", "Stripe", "--length", "12"], "x");
     assert!(!ok && err.contains("--generate"), "{err}");
+
+    // Créer : le secret tiré au hasard, lu sur l'entrée standard ou absent ;
+    // l'id sur la sortie ; le manifeste suit (aucun écart à la relecture).
+    let (ok, out, err) = gv(
+        &[
+            "create",
+            "login",
+            "Nouveau",
+            "username=dan",
+            "uri=https://new.example",
+            "--generate",
+        ],
+        "",
+    );
+    assert!(ok && err.contains("créé dans « Personnel »"), "{err}");
+    let new_id: Uuid = out.trim().parse().unwrap();
+    assert_eq!(gv(&["get", &new_id.to_string(), "username", "-n"], "").1, "dan");
+    assert_eq!(gv(&["get", "Nouveau", "-n"], "").1.len(), 20);
+    let login: guivault_items::SecretItem = guivault_items::SecretItem::from_json(&served_payload(new_id)).unwrap();
+    assert_eq!(login.name(), "Nouveau");
+    let (ok, _, err) = gv(
+        &["create", "note", "Mémo", "--vault", "personnel"],
+        "ligne 1\nligne 2\n",
+    );
+    assert!(ok, "{err}");
+    let (ok, got, err) = gv(&["get", "Mémo"], "");
+    assert!(
+        ok && got == "ligne 1\nligne 2\n" && !err.contains("manifeste"),
+        "{got}{err}"
+    );
+    let (ok, _, err) = gv(&["create", "aws", "Prod 2", "access-key-id=AKIA2"], "wJal2");
+    assert!(ok, "{err}");
+    let (ok, got, err) = gv(&["aws", "credential-process", "Prod 2"], "");
+    assert!(ok && got.contains("\"SecretAccessKey\":\"wJal2\""), "{got}{err}");
+    let (ok, _, err) = gv(&["create", "identity", "Moi", "email=moi@t.io", "first-name=Dan"], "");
+    assert!(ok, "{err}");
+    assert_eq!(gv(&["get", "Moi", "-n"], "").1, "moi@t.io");
+    let (ok, _, err) = gv(&["create", "widget", "x"], "");
+    assert!(!ok && err.contains("type « widget » inconnu"), "{err}");
+    let (ok, _, err) = gv(&["create", "login", "Mauvais", "couleur=bleu"], "");
+    assert!(!ok && err.contains("couleur"), "{err}");
+    let (ok, _, err) = gv(&["create", "login", "Visible", "password=p"], "");
+    assert!(ok && err.contains("historique du shell"), "{err}");
+
+    // Supprimer : à la corbeille, confirmation exigée sans terminal.
+    let (ok, _, err) = gv(&["delete", "Mémo"], "");
+    assert!(!ok && err.contains("--yes"), "{err}");
+    let (ok, _, err) = gv(&["delete", "gv://Personnel/Mémo", "--yes"], "");
+    assert!(ok && err.contains("corbeille"), "{err}");
+    let (ok, _, err) = gv(&["get", "Mémo"], "");
+    assert!(!ok && err.contains("aucun élément"), "{err}");
+    let trash: Vec<Value> = reqwest::blocking::Client::new()
+        .get(server.api(&format!("/vaults/{vid}/trash")))
+        .bearer_auth(&token)
+        .send()
+        .unwrap()
+        .json()
+        .unwrap();
+    assert_eq!(trash.len(), 1, "{trash:?}");
+    let (ok, _, err) = gv(&["get", "Nouveau", "username"], "");
+    assert!(ok && !err.contains("manifeste"), "{err}");
 
     // Un vault en écart (une ancienne version rejouée) : rien n'y est écrit.
     server.sql(

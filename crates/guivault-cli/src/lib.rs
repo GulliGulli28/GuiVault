@@ -638,6 +638,104 @@ pub fn set(
     Ok(out)
 }
 
+/// Ce que `create` a fait.
+#[derive(Debug)]
+pub struct CreateOutcome {
+    pub vault: String,
+    pub item: String,
+    pub id: Uuid,
+}
+
+/// Crée un élément (`gv create`) : un secret vide du type voulu, comme les
+/// formulaires de l'interface web le commencent, son nom, puis chaque
+/// `(champ, valeur)` avec les noms de `gv set`. Dans le vault donné, sinon le
+/// personnel ; à la racine (sans dossier). Une valeur vide est passée.
+pub fn create(
+    home: &Home,
+    account: &mut Account,
+    unlocked: &gc::UnlockedAccount,
+    vault: Option<&str>,
+    kind: &str,
+    name: &str,
+    fields: &[(String, String)],
+) -> Result<CreateOutcome> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!("un élément a un nom");
+    }
+    let id = Uuid::new_v4();
+    let mut payload = vault::empty_payload(kind, id).ok_or_else(|| {
+        anyhow!(
+            "type « {kind} » inconnu : {} (les autres se créent depuis l'interface web)",
+            vault::CREATABLE.join(", ")
+        )
+    })?;
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let mut set = |field: &str, value: &str| -> Result<()> {
+        if !value.is_empty()
+            && let Some(p) = vault::set_field(&payload, field, value, &now)?
+        {
+            payload = p;
+        }
+        Ok(())
+    };
+    set("name", name)?;
+    // Un accès AWS avec une clé est un accès par clés (le formulaire part de
+    // SSO), sauf s'il dit autre chose.
+    let has = |f: &str| {
+        fields
+            .iter()
+            .any(|(k, v)| !v.is_empty() && vault::same_field(kind, k, f))
+    };
+    if kind == "aws" && !has("auth-type") && (has("access-key-id") || has("secret-access-key")) {
+        set("auth-type", "keys")?;
+    }
+    for (field, value) in fields {
+        set(field, value)?;
+    }
+    let cache = sync(home, account)?;
+    let opened = open(home, account, unlocked, &cache)?;
+    let index = match vault {
+        Some(v) => opened.find_vault(v)?,
+        None => opened
+            .vaults
+            .iter()
+            .position(|v| v.kind == guivault_protocol::VaultKind::Personal)
+            .ok_or_else(|| anyhow!("pas de vault personnel : précisez --vault"))?,
+    };
+    let (vault_id, vault_name) = (opened.vaults[index].id, opened.vaults[index].name.clone());
+    write(home, account, unlocked, vault_id, id, Op::Create(&payload))?;
+    let _ = sync(home, account);
+    Ok(CreateOutcome {
+        vault: vault_name,
+        item: name.to_string(),
+        id,
+    })
+}
+
+/// Envoie un élément à la corbeille (`gv delete`), comme « Supprimer » de
+/// l'interface web : il se restaure de là pendant `GUIVAULT_TRASH_DAYS`
+/// jours. Ses pièces jointes restent avec lui ; ce qui reprenait un compte
+/// supprimé garde sa dernière copie. Rend (vault, nom).
+pub fn delete(
+    home: &Home,
+    account: &mut Account,
+    unlocked: &gc::UnlockedAccount,
+    r: &SecretRef,
+) -> Result<(String, String)> {
+    let cache = sync(home, account)?;
+    let opened = open(home, account, unlocked, &cache)?;
+    let entry = opened.find(r.vault.as_deref(), &r.item)?;
+    let (vault_id, vault_name, name) = (
+        opened.vaults[entry.vault].id,
+        opened.vaults[entry.vault].name.clone(),
+        entry.name.clone(),
+    );
+    write(home, account, unlocked, vault_id, entry.id, Op::Delete)?;
+    let _ = sync(home, account);
+    Ok((vault_name, name))
+}
+
 fn confirm_reprompt(account: &Account, name: &str, prompt: Option<&dyn Prompt>) -> Result<bool> {
     let Some(p) = prompt else {
         bail!(
@@ -664,6 +762,31 @@ fn write_item(
     vault_id: Uuid,
     item_id: Uuid,
     edit: impl Fn(&Value) -> Result<Option<Value>>,
+) -> Result<Option<Value>> {
+    write(home, account, unlocked, vault_id, item_id, Op::Edit(&edit))
+}
+
+/// Ce que `write` fait d'un item.
+enum Op<'a> {
+    /// Le modifier d'après sa version du serveur.
+    Edit(&'a dyn Fn(&Value) -> Result<Option<Value>>),
+    /// Le créer : il ne doit pas exister.
+    Create(&'a Value),
+    /// L'envoyer à la corbeille.
+    Delete,
+}
+
+/// Une écriture d'item comme l'interface web la fait : d'après ce que sert
+/// le serveur à l'instant, rôle et manifeste vérifiés avant, manifeste du
+/// vault porté avec l'écriture, clé propre d'un élément restreint ; relue
+/// et rejouée sur un conflit (trois essais).
+fn write(
+    home: &Home,
+    account: &mut Account,
+    unlocked: &gc::UnlockedAccount,
+    vault_id: Uuid,
+    item_id: Uuid,
+    op: Op,
 ) -> Result<Option<Value>> {
     let vid = vault_id.to_string();
     let iid = item_id.to_string();
@@ -694,41 +817,64 @@ fn write_item(
         let entry = opened
             .entries
             .iter()
-            .find(|e| e.id == item_id && opened.vaults[e.vault].id == vault_id)
-            .ok_or_else(|| anyhow!("l'élément {iid} n'est plus dans « {vault_name} » (supprimé ou déplacé ?)"))?;
-        let Some(payload) = edit(&entry.payload)? else {
-            return Ok(None);
-        };
+            .find(|e| e.id == item_id && opened.vaults[e.vault].id == vault_id);
         let stored = cache
             .items
             .get(&vault_id)
             .ok_or_else(|| anyhow!("vault « {vault_name} » : items absents du cache"))?;
-        let item = stored
-            .items
-            .iter()
-            .find(|i| i.id == item_id)
-            .ok_or_else(|| anyhow!("l'élément {iid} n'est plus dans « {vault_name} »"))?;
-        let vault_key = gc::unwrap_vault_key(unlocked, &vid, &v.wrapped_vault_key)?.key;
-        // Lecture restreinte (`docs/DROITS.md`) : sa clé propre, jamais
-        // celle du vault, que tous les membres ont.
-        let item_key = match (item.restricted, &item.item_key) {
-            (false, _) => None,
-            (true, None) => bail!(
-                "« {} » : élément à lecture restreinte, vous n'en êtes pas lecteur",
-                entry.name
-            ),
-            (true, Some(w)) => Some(gc::unwrap_item_key(unlocked, &vid, &iid, w)?.key),
+        let item = stored.items.iter().find(|i| i.id == item_id);
+        let gone = || anyhow!("l'élément {iid} n'est plus dans « {vault_name} » (supprimé ou déplacé ?)");
+        // Le nouveau contenu (`None` pour une suppression) et la version
+        // qu'il remplace.
+        let (payload, base) = match &op {
+            Op::Edit(edit) => {
+                let (entry, item) = entry.zip(item).ok_or_else(gone)?;
+                let Some(payload) = edit(&entry.payload)? else {
+                    return Ok(None);
+                };
+                (Some(payload), Some(item))
+            }
+            Op::Create(payload) => {
+                if item.is_some() {
+                    // Écrit par l'essai précédent, dont la réponse s'est perdue.
+                    if attempt > 1 && entry.is_some_and(|e| &e.payload == *payload) {
+                        return Ok(Some((*payload).clone()));
+                    }
+                    bail!("l'élément {iid} existe déjà dans « {vault_name} »");
+                }
+                (Some((*payload).clone()), None)
+            }
+            Op::Delete => (None, Some(item.ok_or_else(gone)?)),
         };
-        let ciphertext = gc::seal_item(
-            item_key.as_ref().unwrap_or(&vault_key),
-            &vid,
-            &iid,
-            &item.item_type,
-            &serde_json::to_vec(&payload)?,
-        )?;
-        // Le manifeste servi avec ces items, plus cet item (`docs/MANIFESTE.md`).
-        // Sans manifeste servi, on écrit sans : si le vault en a reçu un
-        // entre-temps, le serveur refuse (`manifest_required`) et on relit.
+        let name = entry.map_or_else(|| iid.clone(), |e| e.name.clone());
+        let vault_key = gc::unwrap_vault_key(unlocked, &vid, &v.wrapped_vault_key)?.key;
+        let ciphertext = match &payload {
+            None => None,
+            Some(payload) => {
+                // Lecture restreinte (`docs/DROITS.md`) : sa clé propre, jamais
+                // celle du vault, que tous les membres ont. Un item créé ici
+                // ne l'est pas.
+                let item_key = match base.map(|i| (i.restricted, &i.item_key)) {
+                    None | Some((false, _)) => None,
+                    Some((true, None)) => {
+                        bail!("« {name} » : élément à lecture restreinte, vous n'en êtes pas lecteur")
+                    }
+                    Some((true, Some(w))) => Some(gc::unwrap_item_key(unlocked, &vid, &iid, w)?.key),
+                };
+                let item_type = payload["kind"].as_str().unwrap_or_default();
+                Some(gc::seal_item(
+                    item_key.as_ref().unwrap_or(&vault_key),
+                    &vid,
+                    &iid,
+                    item_type,
+                    &serde_json::to_vec(payload)?,
+                )?)
+            }
+        };
+        // Le manifeste servi avec ces items, plus (ou moins) cet item
+        // (`docs/MANIFESTE.md`). Sans manifeste servi, on écrit sans : si le
+        // vault en a reçu un entre-temps, le serveur refuse
+        // (`manifest_required`) et on relit.
         let manifest = match &stored.manifest {
             None => None,
             Some(m) => {
@@ -738,25 +884,45 @@ fn write_item(
                     bail!("vault « {vault_name} » : manifeste incohérent, rien n'est écrit");
                 }
                 let mut next = current.next(m.revision);
-                next.put(&iid, &ciphertext);
+                match &ciphertext {
+                    Some(ct) => next.put(&iid, ct),
+                    None => next.remove(&iid),
+                }
                 Some((next.counter, gc::seal_manifest(&vault_key, &vid, &next)?, m.revision))
             }
         };
-        let req = guivault_protocol::PutItemRequest {
-            item_type: item.item_type.clone(),
-            ciphertext,
-            base_revision: Some(item.revision),
-            manifest: manifest
-                .as_ref()
-                .map(|(_, ciphertext, base)| guivault_protocol::ManifestWrite {
-                    ciphertext: ciphertext.clone(),
-                    base_revision: *base,
-                }),
-        };
-        let name = entry.name.clone();
+        let manifest_write = manifest
+            .as_ref()
+            .map(|(_, ciphertext, base)| guivault_protocol::ManifestWrite {
+                ciphertext: ciphertext.clone(),
+                base_revision: *base,
+            });
         let (api, access) = access(home, account)?;
-        match api.put_item(&access, vault_id, item_id, &req) {
-            Ok(_) => {
+        let sent = match (&payload, ciphertext) {
+            (Some(payload), Some(ciphertext)) => api
+                .put_item(
+                    &access,
+                    vault_id,
+                    item_id,
+                    &guivault_protocol::PutItemRequest {
+                        item_type: payload["kind"].as_str().unwrap_or_default().to_string(),
+                        ciphertext,
+                        base_revision: base.map(|i| i.revision),
+                        manifest: manifest_write,
+                    },
+                )
+                .map(|_| ()),
+            _ => api.delete_item(
+                &access,
+                vault_id,
+                item_id,
+                &guivault_protocol::DeleteItemRequest {
+                    manifest: manifest_write,
+                },
+            ),
+        };
+        match sent {
+            Ok(()) => {
                 if let Some((counter, _, _)) = manifest {
                     let mut seen = home.manifest_counters(&account.server)?;
                     if seen.get(&vault_id).is_none_or(|s| *s < counter) {
@@ -764,7 +930,7 @@ fn write_item(
                         home.save_manifest_counters(&account.server, &seen)?;
                     }
                 }
-                return Ok(Some(payload));
+                return Ok(payload);
             }
             Err(e) if api::refused_code(&e).is_some_and(|c| RETRY_ON.contains(&c)) => {
                 if attempt >= 3 {

@@ -216,9 +216,10 @@ paramètres ou formats anciens.
   élément protégé qui redemande le mot de passe maître). Cache chiffré,
   lisible sans le serveur ; verrou pour que deux `gv` ne fassent pas
   tourner le même jeton. `gv set --generate` tire la valeur comme le
-  générateur web. Les références `{REF:…}` sont résolues. Reste : créer et
-  supprimer un élément, les codes TOTP à la volée pour un `ssh`, la
-  complétion.
+  générateur web. Les références `{REF:…}` sont résolues. `gv create`
+  (sept types de secrets, secret lu, demandé ou tiré au hasard) et
+  `gv delete` (corbeille). Reste : les codes TOTP à la volée pour un `ssh`,
+  la complétion.
 - [ ] Runbooks et snippets qui **référencent des secrets**, résolus au
   moment de l'exécution.
 - [x] **Mode voyage** (payant chez 1Password) : en voyage, le compte ne

@@ -6,8 +6,8 @@
 use crate::store::{Account, Tokens};
 use anyhow::{Result, anyhow, bail};
 use guivault_protocol::{
-    ApiError, Item, ItemsPage, LoginRequest, LoginResponse, PreloginRequest, PreloginResponse, PutItemRequest,
-    RefreshRequest, SyncResponse, TokenPair, TotpChallenge, TotpVerifyRequest,
+    ApiError, DeleteItemRequest, Item, ItemsPage, LoginRequest, LoginResponse, PreloginRequest, PreloginResponse,
+    PutItemRequest, RefreshRequest, SyncResponse, TokenPair, TotpChallenge, TotpVerifyRequest,
 };
 use reqwest::StatusCode;
 use reqwest::blocking::{Client, RequestBuilder, Response};
@@ -122,6 +122,22 @@ impl Api {
                 .bearer_auth(access)
                 .json(req),
         )
+    }
+
+    /// Supprime un item (`DELETE /vaults/{id}/items/{item}`) : sa dernière
+    /// version va dans la corbeille. Un refus est un [`Refused`].
+    pub fn delete_item(&self, access: &str, vault: Uuid, item: Uuid, req: &DeleteItemRequest) -> Result<()> {
+        let res = self
+            .http
+            .delete(self.url(&format!("/vaults/{vault}/items/{item}")))
+            .bearer_auth(access)
+            .json(req)
+            .send()
+            .map_err(|e| anyhow!("serveur injoignable : {e}"))?;
+        if !res.status().is_success() {
+            return Err(error(res));
+        }
+        Ok(())
     }
 
     /// Un morceau d'une pièce jointe, brut (chiffré).

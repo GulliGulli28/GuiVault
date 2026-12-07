@@ -237,6 +237,13 @@ impl Opened {
         (entry, r.unresolved)
     }
 
+    /// Un vault par son nom (sans tenir compte de la casse) ou son id.
+    pub fn find_vault(&self, wanted: &str) -> Result<usize> {
+        (0..self.vaults.len())
+            .find(|&i| self.vault_matches(i, wanted))
+            .ok_or_else(|| anyhow!("aucun vault « {wanted} »"))
+    }
+
     /// Un élément par son id, ou son nom (sans tenir compte de la casse),
     /// dans un vault donné ou partout. Plusieurs de même nom : l'erreur les
     /// nomme, avec leur vault, pour choisir par l'id.
@@ -287,6 +294,106 @@ pub fn unresolved_text(name: &str, u: &refs::Unresolved) -> String {
         refs::Reason::Depth => format!("« {name} » : références trop imbriquées {token}"),
         refs::Reason::Missing => format!("« {name} » : référence sans cible dans son vault {token}"),
     }
+}
+
+/// Les types que `gv create` sait commencer.
+pub const CREATABLE: &[&str] = &["login", "note", "card", "identity", "aws", "api-key", "account"];
+
+/// Un secret vide, tel que les formulaires de l'interface web le commencent
+/// (`emptyPayload` dans `web/src/lib/items.ts`) ; `None` pour un autre type.
+pub fn empty_payload(kind: &str, id: Uuid) -> Option<Value> {
+    let base = |extra: Value| {
+        let mut e = serde_json::json!({ "id": id, "name": "", "groupId": null, "tags": [] });
+        e.as_object_mut()
+            .expect("objet")
+            .extend(extra.as_object().expect("objet").clone());
+        e
+    };
+    let (key, entity) = match kind {
+        "login" => (
+            "login",
+            base(
+                serde_json::json!({ "username": "", "password": "", "uris": [], "totp": null,
+                "passkeys": [], "passwordHistory": [] }),
+            ),
+        ),
+        "note" => ("note", base(serde_json::json!({ "content": "" }))),
+        "card" => (
+            "card",
+            base(
+                serde_json::json!({ "cardholderName": "", "brand": "", "number": "", "expMonth": "",
+                "expYear": "", "code": "" }),
+            ),
+        ),
+        "identity" => (
+            "identity",
+            base(
+                serde_json::json!({ "title": "", "firstName": "", "middleName": "", "lastName": "",
+                "username": "", "company": "", "ssn": "", "passportNumber": "", "licenseNumber": "",
+                "email": "", "phone": "", "address1": "", "address2": "", "address3": "", "city": "",
+                "state": "", "postalCode": "", "country": "" }),
+            ),
+        ),
+        "aws" => (
+            "aws",
+            base(
+                serde_json::json!({ "authType": "sso", "ssoSessionName": "", "ssoStartUrl": "",
+                "ssoRegion": "", "accessKeyId": "", "secretAccessKey": "", "mfaSerial": "", "region": "",
+                "profiles": [] }),
+            ),
+        ),
+        "api-key" => (
+            "apiKey",
+            base(
+                serde_json::json!({ "service": "", "url": "", "keyId": "", "secret": "", "scopes": "",
+                "expiresAt": "" }),
+            ),
+        ),
+        "account" => (
+            "account",
+            base(serde_json::json!({ "username": "", "password": "", "passwordHistory": [] })),
+        ),
+        _ => return None,
+    };
+    Some(serde_json::json!({ "kind": kind, key: entity }))
+}
+
+/// Le secret d'un élément qu'on crée (`gv create` le lit sur l'entrée
+/// standard ou le tire au hasard) ; `None` : rien de secret par défaut.
+pub fn secret_field(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "login" | "account" => "password",
+        "api-key" => "secret",
+        "aws" => "secret-access-key",
+        "note" => "content",
+        "card" => "number",
+        _ => return None,
+    })
+}
+
+/// Le nom d'un champ ramené à une forme unique (alias de `gv set`,
+/// kebab-case ou camelCase), pour comparer deux noms.
+fn canonical_field(kind: &str, name: &str) -> String {
+    let f = name.to_lowercase();
+    let alias = match (kind, f.as_str()) {
+        ("login" | "account", "user" | "login") => "username",
+        ("login" | "account", "pass") => "password",
+        ("login", "url") => "uri",
+        ("api-key", "key" | "password") => "secret",
+        ("aws", "secret") => "secretaccesskey",
+        ("note", "notes" | "text") => "content",
+        _ => "",
+    };
+    if alias.is_empty() {
+        kebab_to_camel(&f).to_lowercase()
+    } else {
+        alias.to_string()
+    }
+}
+
+/// Deux noms désignent le même champ d'un élément de ce type.
+pub fn same_field(kind: &str, a: &str, b: &str) -> bool {
+    canonical_field(kind, a) == canonical_field(kind, b)
 }
 
 /// Le champ lu quand on n'en demande pas : le secret de l'élément.
@@ -648,6 +755,20 @@ pub fn totp_now(secret: &str) -> Result<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn empty_payloads_read_as_client_items() {
+        for kind in CREATABLE {
+            let id = Uuid::new_v4();
+            let p = empty_payload(kind, id).unwrap();
+            let item = guivault_items::SecretItem::from_json(p.to_string().as_bytes()).unwrap();
+            assert_eq!((item.item_type(), item.id()), (*kind, id));
+            assert_eq!(entity(&p).unwrap()["tags"], json!([]));
+        }
+        assert!(empty_payload("host", Uuid::new_v4()).is_none());
+        assert!(same_field("login", "pass", "password") && same_field("aws", "secretAccessKey", "secret-access-key"));
+        assert!(!same_field("login", "username", "password"));
+    }
 
     fn entry(payload: Value) -> Entry {
         let kind = payload["kind"].as_str().unwrap().to_string();

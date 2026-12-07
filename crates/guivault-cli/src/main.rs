@@ -25,6 +25,13 @@ const HELP: &str = "gv — le coffre GuiVault en ligne de commande
                                              demandée sans écho ; --value V existe, mais se voit ;
                                              --generate [--length N] [--no-symbols] : un mot de
                                              passe tiré au hasard (20 caractères), jamais affiché
+  gv create <type> <nom> [champ=valeur]… [--vault V] [--generate [--length N] [--no-symbols]]
+                                             créer un élément (login, note, card, identity, aws,
+                                             api-key, account) dans le vault personnel ou V ; le
+                                             secret sur l'entrée standard, demandé, ou tiré au
+                                             hasard ; l'id sur la sortie
+  gv delete <réf|élément> [--vault V] [--yes]
+                                             l'envoyer à la corbeille (confirmation demandée)
   gv run [--env-file F]… -- <commande…>      la commande, avec les variables gv:// remplacées
   gv attachment list <réf|élément> [--vault V]
                                              les pièces jointes d'un élément
@@ -175,6 +182,49 @@ fn read_value(a: &Args, tty: bool) -> Result<String> {
     let again = Terminal.password("Encore une fois : ")?;
     if first != again {
         bail!("les deux saisies diffèrent : rien n'est écrit");
+    }
+    Ok(first)
+}
+
+/// `--generate [--length N] [--no-symbols]` : un mot de passe tiré au hasard
+/// (`gv set`, `gv create`) ; `None` sans `--generate`.
+fn generated(a: &Args) -> Result<Option<String>> {
+    if !a.flag("--generate") {
+        if a.opt("--length").is_some() || a.flag("--no-symbols") {
+            bail!("--length et --no-symbols vont avec --generate");
+        }
+        return Ok(None);
+    }
+    let length = match a.opt("--length") {
+        Some(n) => n.parse().map_err(|_| anyhow!("--length : un nombre de 4 à 128"))?,
+        None => guivault_cli::GENERATED_LENGTH,
+    };
+    if !(4..=128).contains(&length) {
+        bail!("--length : un nombre de 4 à 128");
+    }
+    Ok(Some(guivault_cli::generate_password(length, !a.flag("--no-symbols"))))
+}
+
+/// Le secret d'un élément créé (`gv create`) : l'entrée standard si elle ne
+/// vient pas du terminal, sinon demandé deux fois sans écho ; vide : aucun.
+fn read_new_secret(label: &str, tty: bool) -> Result<String> {
+    if !std::io::stdin().is_terminal() {
+        let mut v = String::new();
+        std::io::stdin().read_to_string(&mut v)?;
+        let v = v
+            .strip_suffix('\n')
+            .map_or(v.as_str(), |s| s.strip_suffix('\r').unwrap_or(s));
+        return Ok(v.to_string());
+    }
+    if !tty {
+        return Ok(String::new());
+    }
+    let first = Terminal.password(&format!("{label} (Entrée : aucun) : "))?;
+    if first.is_empty() {
+        return Ok(first);
+    }
+    if Terminal.password("Encore une fois : ")? != first {
+        bail!("les deux saisies diffèrent : rien n'est créé");
     }
     Ok(first)
 }
@@ -368,6 +418,90 @@ fn run() -> Result<ExitCode> {
                 println!("{value}");
             }
         }
+        "create" => {
+            let a = parse(args, &["--vault", "--length"], &["--generate", "--no-symbols"])?;
+            let [kind, name, rest @ ..] = a.rest.as_slice() else {
+                bail!("gv create <type> <nom> [champ=valeur]… [--vault V] [--generate] (gv help)");
+            };
+            let mut fields: Vec<(String, String)> = Vec::new();
+            for f in rest {
+                let (k, v) = f
+                    .split_once('=')
+                    .ok_or_else(|| anyhow!("« {f} » : attendu champ=valeur"))?;
+                fields.push((k.trim().to_string(), v.to_string()));
+            }
+            // Le secret : jamais en argument (historique du shell, liste des
+            // processus) sans le dire.
+            let secret = guivault_cli::vault::secret_field(kind);
+            let given = |f: &str| fields.iter().any(|(k, _)| guivault_cli::vault::same_field(kind, k, f));
+            if let Some(secret) = secret
+                && given(secret)
+            {
+                eprintln!(
+                    "gv : attention, {secret}=… laisse la valeur dans l'historique du shell et la liste des \
+                     processus ; préférez l'entrée standard ou --generate."
+                );
+            }
+            let tty = std::io::stderr().is_terminal();
+            let generated = generated(&a)?;
+            match (secret, generated) {
+                (None, Some(_)) => bail!("« {kind} » n'a pas de secret à tirer au hasard"),
+                (Some(secret), _) if given(secret) && a.flag("--generate") => {
+                    bail!("{secret}=… ou --generate, pas les deux")
+                }
+                (Some(secret), Some(v)) => fields.push((secret.to_string(), v)),
+                (Some(secret), None) if !given(secret) => {
+                    fields.push((secret.to_string(), read_new_secret(secret, tty)?));
+                }
+                _ => {}
+            }
+            let (mut account, unlocked) = guivault_cli::unlocked(
+                &home,
+                session_env().as_deref(),
+                if tty { Some(&Terminal) } else { None },
+            )?;
+            let out = guivault_cli::create(&home, &mut account, &unlocked, a.opt("--vault"), kind, name, &fields)?;
+            eprintln!("« {} » créé dans « {} ».", out.item, out.vault);
+            println!("{}", out.id);
+        }
+        "delete" | "rm" => {
+            let a = parse(args, &["--vault"], &["--yes", "-y"])?;
+            let r = match a.rest.as_slice() {
+                [one] if one.starts_with("gv://") => guivault_cli::parse_ref(one)?,
+                [item] => SecretRef {
+                    vault: a.opt("--vault").map(str::to_string),
+                    item: item.clone(),
+                    field: None,
+                },
+                _ => bail!("gv delete <gv://vault/élément | élément> [--vault V] [--yes]"),
+            };
+            let tty = std::io::stderr().is_terminal() && std::io::stdin().is_terminal();
+            if !(a.flag("--yes") || a.flag("-y")) {
+                if !tty {
+                    bail!("gv delete demande confirmation sur le terminal : --yes pour s'en passer");
+                }
+                let opened = open(&home)?;
+                let e = opened.find(r.vault.as_deref(), &r.item)?;
+                eprint!(
+                    "Envoyer « {} » ({}, vault « {} ») à la corbeille ? [o/N] ",
+                    e.name, e.kind, opened.vaults[e.vault].name
+                );
+                std::io::stderr().flush()?;
+                let mut answer = String::new();
+                std::io::stdin().read_line(&mut answer)?;
+                if !matches!(answer.trim().to_lowercase().as_str(), "o" | "oui" | "y" | "yes") {
+                    eprintln!("Rien n'est supprimé.");
+                    return Ok(ExitCode::SUCCESS);
+                }
+            }
+            let (mut account, unlocked) = guivault_cli::unlocked(
+                &home,
+                session_env().as_deref(),
+                if tty { Some(&Terminal) } else { None },
+            )?;
+            let (vault, name) = guivault_cli::delete(&home, &mut account, &unlocked, &r)?;
+            eprintln!("« {name} » ({vault}) est dans la corbeille : il se restaure depuis l'interface web.");
+        }
         "set" => {
             let a = parse(
                 args,
@@ -389,24 +523,14 @@ fn run() -> Result<ExitCode> {
                 _ => bail!("gv set <gv://vault/élément/champ | élément [champ]> (la valeur sur l'entrée standard)"),
             };
             let tty = std::io::stderr().is_terminal();
-            let generate = a.flag("--generate");
-            if !generate && (a.opt("--length").is_some() || a.flag("--no-symbols")) {
-                bail!("--length et --no-symbols vont avec --generate");
+            let generated = generated(&a)?;
+            let generate = generated.is_some();
+            if generate && a.opt("--value").is_some() {
+                bail!("--generate ou --value, pas les deux");
             }
-            let value = if generate {
-                if a.opt("--value").is_some() {
-                    bail!("--generate ou --value, pas les deux");
-                }
-                let length = match a.opt("--length") {
-                    Some(n) => n.parse().map_err(|_| anyhow!("--length : un nombre de 4 à 128"))?,
-                    None => guivault_cli::GENERATED_LENGTH,
-                };
-                if !(4..=128).contains(&length) {
-                    bail!("--length : un nombre de 4 à 128");
-                }
-                guivault_cli::generate_password(length, !a.flag("--no-symbols"))
-            } else {
-                read_value(&a, tty)?
+            let value = match generated {
+                Some(v) => v,
+                None => read_value(&a, tty)?,
             };
             let (mut account, unlocked) = guivault_cli::unlocked(
                 &home,

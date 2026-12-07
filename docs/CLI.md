@@ -3,8 +3,9 @@
 `crates/guivault-cli`, binaire `gv` (`guivault` est le serveur). Un client
 comme Guiterm, l'interface web et l'extension : même cryptographie
 (`guivault-crypto`), le serveur ne voit que la clé d'auth et des blobs. Il
-lit, et modifie un champ d'un élément existant (`gv set`) ; pour le reste
-(créer, supprimer, déplacer), l'interface web ou Guiterm.
+lit, modifie un champ d'un élément existant (`gv set`), crée un secret
+(`gv create`) et l'envoie à la corbeille (`gv delete`) ; pour le reste
+(dossiers, déplacer, partager, restaurer), l'interface web ou Guiterm.
 
 ```bash
 cargo install --path crates/guivault-cli      # ou : cargo build --release -p guivault-cli
@@ -26,6 +27,8 @@ printf %s "$NOUVEAU" | gv set gv://Personnel/GitHub/password
 | `gv list [--vault V] [--type T] [--json]` | les éléments (vault, type, nom, id) |
 | `gv get <réf \| élément> [champ] [--vault V] [-n]` | un secret sur la sortie (`-n` : sans retour à la ligne) |
 | `gv set <réf \| élément> [champ] [--vault V]` | écrit un champ d'un élément existant — voir « Écrire » ; la valeur sur l'entrée standard, sinon demandée deux fois sans écho (`--value V` existe, avec un avertissement) ; `--generate [--length N] [--no-symbols]` : un mot de passe tiré au hasard |
+| `gv create <type> <nom> [champ=valeur]… [--vault V] [--generate …]` | crée un élément — voir « Créer et supprimer » ; l'id sur la sortie |
+| `gv delete <réf \| élément> [--vault V] [--yes]` | l'envoie à la corbeille, après confirmation sur le terminal (`--yes` sans terminal) |
 | `gv run [--env-file F]… -- cmd…` | lance `cmd` avec les variables dont la valeur est une référence `gv://` remplacées par le secret |
 | `gv attachment list <réf \| élément> [--vault V]` | les pièces jointes d'un élément (nom, taille, id) |
 | `gv attachment get <réf \| élément> [pièce jointe] [--vault V] [-o fichier \| -]` | la télécharge et la déchiffre : par défaut un fichier à son nom dans le dossier courant (`0600`, jamais par-dessus un existant), `-o -` sur la sortie ; `gv://vault/élément/pièce jointe` marche aussi |
@@ -101,6 +104,33 @@ compte relié, protection, étiquettes, URI au-delà de la première, champs
 personnalisés comme liste) et un champ qui n'est pas une valeur simple. Un
 nombre ou un booléen (le port d'un hôte) doit en être un. `totp` reçoit le
 secret (base32 ou URI `otpauth://`), vérifié avant d'écrire.
+
+## Créer et supprimer
+
+```bash
+gv create login GitHub username=alice uri=https://github.com --generate
+printf %s "$JETON" | gv create api-key "Stripe prod" key-id=pk_live_1 url=https://dashboard.stripe.com
+gv create aws Prod access-key-id=AKIA… < secret.txt            # un accès par clés
+gv create note "Code du portail" --vault "Équipe infra" < note.txt
+id=$(gv create account LDAP username=jdupont --generate)       # l'id sur la sortie
+gv delete gv://Personnel/GitHub                                 # confirmation demandée
+```
+
+Types : `login`, `note`, `card`, `identity`, `aws`, `api-key`, `account`,
+commencés vides comme le formulaire de l'interface web, dans le vault
+personnel sauf `--vault`, à la racine (sans dossier). Les champs prennent
+les noms de `gv set`, une valeur vide est passée. Le secret (mot de passe,
+secret d'une clé d'API, clé secrète AWS, contenu d'une note, numéro de
+carte) se lit sur l'entrée standard, sinon il est demandé deux fois sans
+écho (Entrée : aucun), ou `--generate` le tire au hasard ; en argument
+(`password=…`), `gv` avertit qu'il se voit. Un accès AWS qui reçoit une clé
+est un accès par clés (`auth-type` sinon). L'écriture porte le manifeste du
+vault, comme `gv set`.
+
+`gv delete` envoie l'élément à la corbeille, d'où il se restaure depuis
+l'interface web pendant `GUIVAULT_TRASH_DAYS` jours ; ses pièces jointes
+restent avec lui, et ce qui reprenait un compte supprimé garde sa dernière
+copie.
 
 ## Intégrations
 
