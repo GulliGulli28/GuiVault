@@ -63,6 +63,23 @@ export function screenBridge(): ScreenBridge | null {
   return screen;
 }
 
+/** Les liens `otpauth://` ouverts avec l'application (Android, « Ouvrir
+ * avec GuiVault » d'un lecteur de QR code : `OtpauthActivity.kt`) : le
+ * dernier reçu, retiré (`components/OtpauthHost.tsx`). */
+export interface OtpauthBridge {
+  take(): string | null;
+}
+
+let otpauth: OtpauthBridge | null = null;
+
+export function setOtpauthBridge(b: OtpauthBridge | null) {
+  otpauth = b;
+}
+
+export function otpauthBridge(): OtpauthBridge | null {
+  return otpauth;
+}
+
 /** Ce que le système dit à l'application : quand verrouiller, et depuis
  * combien de temps l'ordinateur est inactif (`app-tauri/src/system.rs`). */
 export interface SystemBridge {

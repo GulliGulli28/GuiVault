@@ -14,6 +14,10 @@
          l'application qui demande : Android 11+ cache sinon les autres
          paquets. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Scanner le QR code d'un code 2FA (web/src/components/QrScanner.tsx) :
+         demandée au premier scan seulement. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
@@ -64,6 +68,21 @@
                 android:name="android.autofill"
                 android:resource="@xml/autofill_service" />
         </service>
+        <!-- « Ouvrir avec GuiVault » un lien otpauth:// (OtpauthActivity.kt). -->
+        <activity
+            android:name=".OtpauthActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.GuiVault.Fill">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="otpauth" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".AutofillActivity"
             android:excludeFromRecents="true"

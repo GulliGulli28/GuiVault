@@ -1,13 +1,13 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { VaultIndex } from "../../lib/entities";
 import { emptyLogin, PASSWORD_HISTORY_MAX } from "../../lib/items";
-import { decodeQrImage } from "../../lib/qr";
+import { canScanQr, decodeQrImage } from "../../lib/qr";
 import { parseTotp } from "../../lib/totp";
 import type { Account, Login, LoginUri, Payload, UriMatch } from "../../lib/types";
 import { GeneratorPanel } from "../GeneratorPanel";
 import { PasswordStrength } from "../PasswordStrength";
 import { TotpCode } from "../TotpCode";
-import { IconDice, IconPasskey } from "../secret-icons";
+import { IconCamera, IconDice, IconPasskey } from "../secret-icons";
 import { IconClose, IconPlus } from "../ui-icons";
 import { FileButton, PasswordInput, formatWhen } from "../ui";
 import { Field, FormShell, useSeed } from "./common";
@@ -23,6 +23,11 @@ import { renderIcon, siteOf } from "../../lib/siteIcon";
 import { t, translated } from "../../lib/i18n";
 import { hasReferences } from "../../lib/references";
 import { ReferenceButton, ReferenceHint } from "./ReferencePicker";
+import { QrScanner } from "../QrScanner";
+
+/** Un QR code d'inscription TOTP — pas n'importe quel texte qui se lirait
+ * comme du base32. */
+const isTotpQr = (text: string) => /^otpauth:\/\/totp\//i.test(text.trim()) && !!parseTotp(text);
 
 const MATCH_LABELS: Record<UriMatch, string> = translated({ domain: "domaine", host: "hôte", startsWith: "commence par", exact: "exact", regex: "expression régulière", never: "jamais" });
 
@@ -36,6 +41,8 @@ export function LoginForm({ initial, index, defaultGroupId, onSave, onCancel }: 
   const [login, setLogin] = useState<Login>(useSeed(initial, (p) => (p.kind === "login" ? p.login : undefined)) ?? emptyLogin(defaultGroupId ?? null));
   const [showGenerator, setShowGenerator] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const closeScanner = useCallback(() => setScanning(false), []);
   const totp = login.totp ? parseTotp(login.totp) : null;
   const account = login.accountId ? index.accounts.find((a) => a.id === login.accountId) : undefined;
   const linkTo = (a: Account | null) => {
@@ -44,13 +51,19 @@ export function LoginForm({ initial, index, defaultGroupId, onSave, onCancel }: 
     if (next.kind === "login") setLogin(next.login);
   };
 
+  // Le code, et le service et le compte qu'il nomme là où rien n'est écrit.
+  const fromQr = (text: string) => {
+    const p = parseTotp(text);
+    setLogin((l) => ({ ...l, totp: text, name: l.name || p?.issuer || "", username: l.username || p?.label || "" }));
+  };
+
   const readQr = async (file: Blob | undefined) => {
     if (!file) return;
     setQrError(null);
     try {
       const text = await decodeQrImage(file);
-      if (!text || !parseTotp(text)) setQrError(t("Pas de QR code TOTP lisible dans cette image."));
-      else setLogin({ ...login, totp: text });
+      if (!text || !isTotpQr(text)) setQrError(t("Pas de QR code TOTP lisible dans cette image."));
+      else fromQr(text);
     } catch {
       setQrError(t("Image illisible."));
     }
@@ -146,8 +159,24 @@ export function LoginForm({ initial, index, defaultGroupId, onSave, onCancel }: 
           className="input input-mono"
         />
         {totp && <div className="mt-1.5"><TotpCode secret={login.totp!} compact /></div>}
-        <FileButton label={t("Image du QR code")} accept="image/*" className="mt-1.5" onFile={(f) => void readQr(f)} />
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          {canScanQr() && (
+            <button type="button" onClick={() => { setQrError(null); setScanning(true); }} className="btn btn-secondary btn-sm">
+              <IconCamera size={14} /> {t("Scanner le QR code")}
+            </button>
+          )}
+          <FileButton label={t("Image du QR code")} accept="image/*" onFile={(f) => void readQr(f)} />
+        </div>
         {qrError && <p className="help-text text-[var(--c-danger)]">{qrError}</p>}
+        {scanning && (
+          <QrScanner
+            title={t("Scanner le QR code 2FA")}
+            accept={isTotpQr}
+            rejected={t("Ce QR code n'est pas un code 2FA (otpauth://totp).")}
+            onResult={(text) => { setScanning(false); fromQr(text); }}
+            onClose={closeScanner}
+          />
+        )}
       </Field>
 
       {login.passkeys.length > 0 && (

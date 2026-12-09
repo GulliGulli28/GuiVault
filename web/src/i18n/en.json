@@ -2515,5 +2515,22 @@
  "Retirez d'abord le fichier clé du coffre (Paramètres › Sécurité) : un compte du serveur s'ouvre avec le mot de passe seul.": "First remove the vault's key file (Settings › Security): a server account opens with the password alone.",
  "Rouvrez le coffre avec son fichier clé (pas par biométrie) pour changer le mot de passe.": "Reopen the vault with its key file (not with biometrics) to change the password.",
  "Seul un coffre local a un fichier clé.": "Only a local vault has a key file.",
- "Un fichier à donner avec le mot de passe pour ouvrir le coffre.": "A file to give along with the password to open the vault."
+ "Un fichier à donner avec le mot de passe pour ouvrir le coffre.": "A file to give along with the password to open the vault.",
+ "Ce lien n'est pas un code 2FA que GuiVault sait lire (seuls les codes TOTP le sont).": "This link is not a 2FA code GuiVault can read (only TOTP codes are).",
+ "Code 2FA ajouté au formulaire : vérifiez, puis enregistrez.": "2FA code added to the form: check it, then save.",
+ "{0} · remplace son code 2FA": "{0} · replaces its 2FA code",
+ "Ajouter un code 2FA": "Add a 2FA code",
+ "Service sans nom": "Unnamed service",
+ "Ajouter à": "Add to",
+ "Un autre identifiant": "Another login",
+ "Ajouter à un identifiant": "Add to a login",
+ "Accès à la caméra refusé : autorisez-le, puis réessayez.": "Camera access denied: allow it, then try again.",
+ "Aucune caméra trouvée.": "No camera found.",
+ "La caméra est prise par une autre application.": "The camera is in use by another app.",
+ "La caméra ne s'est pas ouverte.": "The camera did not open.",
+ "Image de la caméra": "Camera view",
+ "Visez le QR code : il est lu tout seul.": "Point at the QR code: it is read automatically.",
+ "Scanner le QR code": "Scan the QR code",
+ "Scanner le QR code 2FA": "Scan the 2FA QR code",
+ "Ce QR code n'est pas un code 2FA (otpauth://totp).": "This QR code is not a 2FA code (otpauth://totp)."
 }

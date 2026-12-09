@@ -246,6 +246,44 @@ plutôt que `reqwest` : celui de Tauri n'a pas de TLS ici, et le vérificateur
 de certificats de rustls demanderait une initialisation par JNI. Inscrit par
 `src/site_fetch_android.rs`, commande `plugin:sitefetch|fetch`.
 
+## Codes 2FA : scanner un QR code, « Ouvrir avec GuiVault »
+
+Le formulaire d'un identifiant prend le QR code d'un code 2FA de trois
+façons, partout où l'interface tourne :
+
+- « Scanner le QR code » ouvre la caméra arrière dans la page et lit le
+  premier QR code `otpauth://totp/…` (`components/QrScanner.tsx`). Android
+  demande la permission `CAMERA` au premier scan : la WebView la réclame
+  (`getUserMedia`) et wry la relaie, à condition qu'elle soit déclarée dans le
+  manifeste. Le bouton n'apparaît pas dans l'extension, dont le popup se
+  ferme avant la question du navigateur ;
+- « Image du QR code » prend une photo ou une capture, et le collage
+  (Ctrl+V) aussi ;
+- dans les deux cas, le nom et l'utilisateur encore vides reprennent le
+  service et le compte du QR code.
+
+`lib/qr.ts` lit l'image réduite (1000 px, puis 1600, 2400 et 640) : en
+pleine résolution, jsQR ne trouve rien sur une photo de téléphone. Le
+`BarcodeDetector` du navigateur passe d'abord quand il existe (Chrome sous
+Android).
+
+**Ouvrir avec GuiVault** : un lien `otpauth://` (lecteur de QR code, page,
+autre application) ouvre `OtpauthActivity.kt`. Cette activité sans écran le
+garde en mémoire dix minutes au plus (`PendingOtp`), puis ouvre GuiVault.
+Elle n'apparaît pas dans les récentes, et le secret ne reste pas dans
+l'intent de `MainActivity`, qu'Android garde avec sa tâche. L'interface le
+prend par `GuiVaultAndroid.takeOtpauth()` (`web/app/src/android.ts`,
+`OtpauthBridge`), une fois le coffre ouvert et à chaque retour au premier
+plan. `components/OtpauthHost.tsx` demande ensuite où le ranger :
+
+- un identifiant du même service (nom ou site), le même compte d'abord ;
+- un autre identifiant, cherché ;
+- un nouvel identifiant.
+
+Le formulaire s'ouvre pré-rempli, et rien n'est écrit sans « Enregistrer »
+(`lib/otpauthOpen.ts`). Seuls les codes TOTP sont pris : un lien HOTP est
+refusé.
+
 ## Déverrouillage biométrique
 
 Paramètres › Sécurité (et l'onglet Réglages, « Déverrouillage ») :

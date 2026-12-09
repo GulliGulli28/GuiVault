@@ -265,3 +265,12 @@ export function IconFingerprint({ size = 16, className }: P) {
     </svg>
   );
 }
+
+export function IconCamera({ size = 16, className }: P) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" className={className}>
+      <path d="M2.75 4.5h2.1l1.2-1.75h3.9l1.2 1.75h2.1c.7 0 1.25.55 1.25 1.25v6.5c0 .7-.55 1.25-1.25 1.25H2.75c-.7 0-1.25-.55-1.25-1.25v-6.5c0-.7.55-1.25 1.25-1.25Z" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" />
+      <circle cx="8" cy="8.75" r="2.4" stroke="currentColor" strokeWidth="1.25" />
+    </svg>
+  );
+}

@@ -75,6 +75,11 @@ class MainActivity : TauriActivity() {
       fun copySecret(text: String, clearAfterMs: Long) {
         runOnUiThread { copySensitive(text, clearAfterMs) }
       }
+
+      /** Le lien `otpauth://` ouvert avec GuiVault ([OtpauthActivity]),
+       * retiré ; vide s'il n'y en a pas. */
+      @JavascriptInterface
+      fun takeOtpauth(): String = PendingOtp.take() ?: ""
     }, "GuiVaultAndroid")
     ViewCompat.setOnApplyWindowInsetsListener(webView) { view, all ->
       val bars = all.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())

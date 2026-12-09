@@ -499,6 +499,25 @@ scenario("référence : un identifiant reprend le mot de passe d'un autre élém
   await shot(b, "3e-reference");
 });
 
+scenario("code 2FA : la photo d'un QR code remplit le secret, le nom et l'utilisateur", async (b) => {
+  // Une photo de 8 Mpx, floue et penchée (`fixtures/make-qr-photo.py`) :
+  // lue en pleine résolution, jsQR n'y trouve rien.
+  const photo = path.join(webRoot, "app", "e2e", "fixtures", "qr-photo.jpg");
+  await openNewMenu(b);
+  await (await b.$("//button[@role='menuitem'][normalize-space()='Identifiant']")).click();
+  await waitText(b, "Nouvel identifiant");
+  await (await b.$('input[type="file"][aria-label="Image du QR code"]')).addValue(photo);
+  await b.waitUntil(
+    () => b.execute(() => document.querySelector('input[placeholder^="otpauth"]')?.value ?? ""),
+    { timeout: 20_000, timeoutMsg: "le QR code de la photo n'a pas été lu" },
+  );
+  const filled = await b.execute(() => [...document.querySelectorAll("input")].map((i) => i.value));
+  assert(filled.includes("Forge e2e") && filled.includes("qr-e2e@example.com"), `nom ou utilisateur non repris du QR code : ${filled.filter(Boolean).join(" | ")}`);
+  await click(b, "Enregistrer");
+  await waitText(b, "« Forge e2e » enregistré.");
+  assert(!coffreOnDisk(coffre).raw.includes("JBSWY3DPEHPK3PXP"), "le secret TOTP est en clair dans coffre.json");
+});
+
 scenario("icônes des sites : l'application les demande au site, rangées chiffrées", async (b) => {
   // Un site sur ce poste : une page qui annonce son icône, et l'icône.
   const png = readFileSync(path.join(webRoot, "src", "assets", "logo.png"));

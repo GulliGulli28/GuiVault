@@ -34,9 +34,10 @@ import { MobileNav, mobileTabs, rememberVault, tabOf } from "./components/Mobile
 import { NARROW, useMediaQuery } from "./hooks/useMediaQuery";
 import { clearAllItems } from "./lib/allItems";
 import { AutoTypeHost } from "./components/AutoType";
-import { autofillBridge, autoTypeBridge, bubbleBridge, screenBridge, sshAgentBridge, systemBridge, updaterBridge } from "./lib/platform";
+import { autofillBridge, autoTypeBridge, bubbleBridge, otpauthBridge, screenBridge, sshAgentBridge, systemBridge, updaterBridge } from "./lib/platform";
 import { loadSecureScreen } from "./lib/appSettings";
 import { AutofillFeeder, AutofillSaveHost } from "./components/AutofillSetting";
+import { OtpauthHost } from "./components/OtpauthHost";
 import { SshAgentFeeder, SshAgentPrompt } from "./components/SshAgent";
 import { Toasts, useToasts } from "./components/ui";
 import { PaneHandle, usePersistedPane } from "./hooks/usePersistedPane";
@@ -426,6 +427,7 @@ export default function App({ Welcome = LoginScreen }: { Welcome?: ComponentType
       {autoTypeBridge() && <AutoTypeHost ctx={ctx} />}
       {autofillBridge() && <AutofillFeeder ctx={ctx} />}
       {autofillBridge() && <AutofillSaveHost ctx={ctx} />}
+      {otpauthBridge() && <OtpauthHost ctx={ctx} />}
       {sshAgentBridge() && <SshAgentFeeder ctx={ctx} />}
       {sshAgentBridge() && <SshAgentPrompt />}
       <Toasts toasts={toasts} onDismiss={dismiss} />

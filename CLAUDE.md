@@ -125,6 +125,10 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
   `biometricBridge.ts` (→ `src/lib/biometric.ts`, `BiometricSetting`),
   `siteFetchBridge.ts` (icônes des sites : `site_fetch.rs` au bureau,
   `SiteFetchPlugin.kt` sous Android),
+  `android.ts` pose aussi l'`OtpauthBridge` (un lien `otpauth://` ouvert
+  avec GuiVault : `OtpauthActivity.kt` → `components/OtpauthHost.tsx`,
+  `lib/otpauthOpen.ts` ; le scan par caméra est `components/QrScanner.tsx`,
+  la lecture `lib/qr.ts`, `docs/ANDROID.md` « Codes 2FA »),
   `coffreFileBridge.ts` (exporter / importer un coffre en `.zip` :
   `CoffreFilePlugin.kt`, `guivault_local::export_coffre`/`import_coffre`,
   `CoffreExport`),
