@@ -2,8 +2,9 @@
 #
 # Workspace À PART, comme `rdp-sidecar` chez Guiterm : `cargo test` à la racine
 # du dépôt reste la boucle du serveur, sans tauri, wry ni NDK Android. Ce
-# crate ne dépend que de `guivault-local` (le coffre local, sans crypto) — la
-# crypto est celle de l'interface web, embarquée (`web/dist-app`).
+# crate dépend de `guivault-local` (le coffre local, sans crypto) — la crypto
+# est celle de l'interface web, embarquée (`web/dist-app`) ; `guivault-crypto`
+# ne sert, au bureau, qu'à Windows Hello.
 [workspace]
 
 [package]
@@ -67,10 +68,16 @@ ssh-key = { version = "0.6", features = ["ed25519", "rsa", "p256", "p384", "encr
 rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
 signature = "2"
 tokio = { version = "1", features = ["net", "io-util", "sync", "time", "rt", "macros"] }
+# Windows Hello (`src/hello.rs`) : sceller la user key pour la session.
+guivault-crypto = { path = "../crates/guivault-crypto" }
+hkdf = "0.12"
+sha2 = "0.10"
 
 # Taper dans une autre fenêtre (`SendInput`), savoir laquelle est au premier
 # plan : l'API Win32, déjà dans l'arbre de Tauri.
 [target.'cfg(windows)'.dependencies]
+# Windows Hello (WinRT), à la version que tire déjà Tauri.
+windows = { version = "0.62", features = ["Foundation", "Security_Credentials", "Security_Cryptography", "Storage_Streams"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
@@ -81,6 +88,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_RemoteDesktop",
     "Win32_System_SystemInformation",
     "Win32_UI_Shell",
+    "Win32_Security",
     "Win32_System_Registry",
     "Win32_System_Pipes",
     "Win32_System_Threading",

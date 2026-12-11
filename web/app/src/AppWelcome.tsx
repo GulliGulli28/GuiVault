@@ -3,7 +3,7 @@ import { api, ApiError, baseUrl, currentTokens, errorMessage, setBaseUrl } from 
 import { LocalBackups } from "../../src/components/LocalBackups";
 import { createLocal, KeyFileNeeded, lockedTarget, openLocal, type SessionState } from "../../src/lib/session";
 import { KeyFileField } from "../../src/components/KeyFileField";
-import { localBiometricId, serverBiometricId, touchBiometric, unlockLocalWithBiometric, unlockServerWithBiometric, useAutoPrompt, useBiometricState } from "../../src/lib/biometric";
+import { bioText, localBiometricId, serverBiometricId, touchBiometric, unlockLocalWithBiometric, unlockServerWithBiometric, useAutoPrompt, useBiometricState } from "../../src/lib/biometric";
 import { IconFingerprint } from "../../src/components/secret-icons";
 import { autofillBridge, coffreFileBridge } from "../../src/lib/platform";
 import { AuthShell } from "../../src/components/AuthShell";
@@ -190,12 +190,13 @@ function ServerForm({ onBack, onReady }: { onBack: () => void; onReady: () => vo
   );
 }
 
-/** Le bouton de la biométrie, et l'invite qui s'ouvre d'elle-même. */
+/** Le bouton de la biométrie (sous Android, l'invite s'ouvre d'elle-même). */
 function BiometricButton({ busy, onClick }: { busy: boolean; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} disabled={busy} className="btn btn-primary btn-lg w-full gap-2">
+    // Sous Windows, l'invite ne s'ouvre pas d'elle-même : Entrée suffit.
+    <button type="button" autoFocus onClick={onClick} disabled={busy} className="btn btn-primary btn-lg w-full gap-2">
       <IconFingerprint size={20} />
-      {busy ? t("Déverrouillage…") : t("Déverrouiller par biométrie")}
+      {busy ? t("Déverrouillage…") : bioText("unlock")}
     </button>
   );
 }

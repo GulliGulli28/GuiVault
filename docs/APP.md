@@ -128,7 +128,7 @@ ce qui a un sens sans serveur :
 | items : lire, écrire, supprimer, déplacer | accès d'urgence |
 | corbeille, historique des versions | liens de partage |
 | manifeste | sessions, appareils, 2FA du compte |
-| pièces jointes | connexion par passkey (plus tard, peut-être : Windows Hello) |
+| pièces jointes | connexion par passkey (pour rouvrir d'un geste : « Windows Hello », plus bas) |
 | réglages synchronisés, changement de mot de passe | administration |
 | import, export, générateur, TOTP, santé (sans les relais) | fuites (k-anonymat) et sites 2FA : relais du serveur |
 
@@ -283,6 +283,43 @@ L'interface commune n'importe rien de Tauri : l'application pose un pont
 taper sur ce système — sous Linux et Android, rien n'en est montré. Les
 garde-fous (modificateurs relâchés, focus vérifié avant chaque caractère,
 texte effacé) sont dans `docs/SECURITY.md`. Linux (X11) : à faire.
+
+## Windows Hello
+
+Paramètres › Sécurité, « Déverrouiller avec Windows Hello » : rouvrir le
+coffre local ou le compte ouvert par empreinte, visage ou code PIN de
+Windows. Le pendant du déverrouillage biométrique d'Android
+([`ANDROID.md`](ANDROID.md)), derrière le même pont (`BiometricBridge`).
+
+**Ce qui est gardé, et où.** Rien sur le disque n'ouvre le coffre :
+
+| Où | Quoi |
+|---|---|
+| `hello.json` (`%LOCALAPPDATA%\dev.guivault.client`) | par coffre, une paire de clés X25519 ; la privée est scellée (XChaCha20-Poly1305) sous HKDF-SHA256 d'une **signature** de Windows Hello : `KeyCredentialManager`, RSA PKCS#1 v1.5, donc toujours la même pour un même défi, et que Windows ne donne qu'après le geste |
+| clé de registre **volatile** `HKCU\Software\dev.guivault.client.session` | la user key et le compte enveloppé, en boîte scellée vers la clé publique ; Windows la garde en mémoire et la jette à la fermeture de session |
+
+- **Le mot de passe maître reste demandé** après un redémarrage (la clé
+  volatile n'est plus là) et au bout de 14 jours sans lui. L'ouverture par
+  mot de passe repose le secret sans invite : la clé publique suffit.
+- **Code PIN de Windows** : il vaut une empreinte, c'est Windows qui choisit.
+  Qui connaît le PIN ouvre le coffre, tant que la session Windows dure.
+- **Pas d'invite d'elle-même** : le coffre se verrouille aussi pendant qu'on
+  travaille ailleurs. Le bouton a le focus, Entrée suffit.
+- **Ce que ça ne protège pas** : un programme malveillant lancé sous le même
+  compte Windows peut demander la même signature (l'invite s'affiche), ou lire
+  la clé volatile — qui ne s'ouvre pas sans elle. Comme il pourrait lire le
+  mot de passe au clavier.
+- **Windows Hello réinitialisé** (PIN oublié, TPM vidé) : la signature
+  change, l'activation est oubliée et le mot de passe redemandé.
+- Compte du serveur : tant que l'application reste ouverte (les jetons ne lui
+  survivent pas).
+
+Code : `app-tauri/src/hello.rs` (logique testée sans Windows ; le vrai
+registre et la vraie API le sont par la CI), `web/app/src/biometricBridge.ts`,
+`web/src/lib/biometric.ts`. Tests de bout en bout : un binaire de
+développement prend une fausse invite si `GUIVAULT_FAKE_HELLO` nomme un
+fichier (`ok`, `cancel`, `reboot`, `reset`) ; un binaire publié ne la connaît
+pas. La vraie invite ne se joue pas en CI : **à essayer à la main**.
 
 ## Agent SSH
 

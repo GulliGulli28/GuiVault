@@ -94,7 +94,8 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
   **workspace Cargo à part** (`cargo test` à la racine ne le construit pas),
   quatre commandes qui passent le coffre local à `guivault_local::rpc`.
   L'agent SSH (`src/ssh_agent/`, `docs/APP.md` « Agent SSH ») est la seule
-  crypto de l'app : `protocol.rs`/`purpose.rs` copiés de Guiterm (à garder
+  crypto de l'app, avec Windows Hello (`src/hello.rs`, `docs/APP.md`
+  « Windows Hello ») : `protocol.rs`/`purpose.rs` copiés de Guiterm (à garder
   identiques), les clés confiées par `components/SshAgent.tsx`.
   Son interface est `web/app/` (`AppWelcome` : serveur ou coffre local,
   puis `App` tel quel), construite dans `web/dist-app` par `npm run build:app`.
@@ -122,7 +123,8 @@ il ne déchiffre rien : la user key reste sous la clé que seule la PRF donne).
   (`isMobile`, coffres de l'appareil, marges), `android.ts` (interface
   `GuiVaultAndroid` de `MainActivity.kt` : écran caché aux captures,
   presse-papiers sensible), `bubbleBridge.ts`,
-  `biometricBridge.ts` (→ `src/lib/biometric.ts`, `BiometricSetting`),
+  `biometricBridge.ts` (→ `src/lib/biometric.ts`, `BiometricSetting` ; sous
+  Windows, le même pont mène à Windows Hello),
   `siteFetchBridge.ts` (icônes des sites : `site_fetch.rs` au bureau,
   `SiteFetchPlugin.kt` sous Android),
   `android.ts` pose aussi l'`OtpauthBridge` (un lien `otpauth://` ouvert

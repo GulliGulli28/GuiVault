@@ -4,6 +4,8 @@
 //!
 //! L'hôte ne fait que passer les opérations à `guivault_local::rpc` : il ne
 //! voit que des blobs, comme le serveur — la crypto est dans l'interface.
+//! Deux exceptions, au bureau : l'agent SSH (`ssh_agent`) et Windows Hello
+//! (`hello.rs`), à qui l'interface confie des clés.
 //! Le mode « serveur » de l'app n'a pas besoin de lui : l'interface parle
 //! au serveur en HTTP, comme dans un navigateur (CORS ouvert sur l'API).
 //!
@@ -26,6 +28,8 @@ mod bubble;
 mod clipboard;
 #[cfg(target_os = "android")]
 mod coffre_file;
+#[cfg(desktop)]
+mod hello;
 mod native_host;
 #[cfg(desktop)]
 mod site_fetch;
@@ -650,6 +654,12 @@ pub fn run() {
         ssh_agent::ssh_agent_status,
         ssh_agent::ssh_agent_set_keys,
         ssh_agent::ssh_agent_answer,
+        hello::hello_status,
+        hello::hello_state,
+        hello::hello_enable,
+        hello::hello_unlock,
+        hello::hello_touch,
+        hello::hello_disable,
         site_fetch::site_fetch
     ]);
     // Mobile : le coffre local ; le reste répond « indisponible » (l'interface

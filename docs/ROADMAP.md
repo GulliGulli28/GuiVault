@@ -37,7 +37,7 @@ c'est ce qui sépare un projet solide d'un outil qu'on recommande.
    26 octobre ; « Enregistrer dans GuiVault ? » et la copie du code 2FA
    faits le 27) : passkeys par le Credential Manager, textes natifs du
    service en anglais (§6, [`REMPLISSAGE.md`](REMPLISSAGE.md)).
-2. **Windows** (§6) : signature de code (SmartScreen), Windows Hello.
+2. **Windows** (§6) : signature de code (SmartScreen).
 3. **Le reste des cases vides**, au choix : passkey dans l'extension (§2), écrans propres à
    l'application qui n'ont eu que des textes raccourcis dans la refonte
    (`DESIGN.md`, « État »), `gv` et Guiterm sur un coffre local
@@ -399,8 +399,10 @@ L gros.
   l'association de KeePassXC-Browser, qui remet des secrets en clair).
   [`EXTENSION.md`](EXTENSION.md), « Coffre local » ; E2E de bout en bout
   dans Chromium (`e2e/native.spec.ts`).
-- [ ] **Déverrouillage rapide Windows Hello** (M, KeePassXC, Bitwarden) : la
-  user key enveloppée sous une clé liée au TPM ; conception crypto à part.
+- [x] **Déverrouillage rapide Windows Hello** (M, KeePassXC, Bitwarden) :
+  empreinte, visage ou PIN de Windows ; rien sur le disque n'ouvre le coffre,
+  mot de passe après un redémarrage et tous les 14 jours —
+  [`APP.md`](APP.md), « Windows Hello ». Reste : l'essayer sur un vrai PC.
 - [x] **Agent SSH** (M, KeePassXC, KeeAgent) : les clés cochées du coffre
   ouvert, sur le tube d'OpenSSH pour Windows, chaque signature confirmée
   (ce qui est signé, par quel programme) — repris de l'agent de Guiterm
@@ -478,8 +480,8 @@ L gros.
 - [x] **Déverrouillage biométrique** (M) : la user key sous une clé du
   Keystore, empreinte ou visage de classe 3 à chaque usage ; mot de passe
   après un redémarrage et tous les 14 jours — [`ANDROID.md`](ANDROID.md),
-  « Déverrouillage biométrique ». Windows Hello pourra suivre le même
-  schéma (`BiometricBridge`).
+  « Déverrouillage biométrique ». Windows Hello suit le même schéma
+  (`BiometricBridge`).
 - [x] **Service de remplissage Android** (L, KeePassDX, Bitwarden) : les
   autres applications et Chrome, index chiffré sous une clé du Keystore
   (empreinte), associations liées au certificat de l'application —

@@ -50,6 +50,10 @@ const env = isWindows ? { ...process.env } : { ...process.env, DISPLAY: process.
 const scratch = path.join(os.tmpdir(), `guivault-e2e-${process.pid}-${Date.now()}`);
 const PASSWORD = "un mot de passe maître de test";
 const SECRET = "Code de la porte";
+/** Le faux Windows Hello du binaire de développement (`hello.rs`) : ce
+ * fichier dit ce que fait l'invite. Sans effet sur un binaire publié. */
+const fakeHello = path.join(scratch, "hello");
+env.GUIVAULT_FAKE_HELLO = fakeHello;
 
 function waitForPort(port, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
@@ -862,6 +866,85 @@ scenario("verrouillage : le signal du système verrouille, réglages Application
   await waitText(b, "Verrouillé : la session Windows a été verrouillée.");
   // Verrouillé, pas fermé : l'accueil rouvre directement ce coffre.
   await unlockFromRecents(b, { locked: true });
+});
+
+scenario("Windows Hello : rouvrir d'un geste, le mot de passe après un redémarrage", async (b) => {
+  const status = await invoke(b, "hello_status");
+  assert(status.ok, `hello_status ne répond pas : ${JSON.stringify(status.error)}`);
+  await openSettings(b, "Sécurité");
+  await waitText(b, "Verrouiller après");
+  if (profile !== "debug") {
+    // La vraie invite attend quelqu'un : on vérifie seulement ce qui se voit.
+    const text = await bodyText(b);
+    if (isWindows) assert(text.includes("Déverrouiller avec Windows Hello"), "le réglage « Windows Hello » manque dans Paramètres › Sécurité");
+    if (status.value === "not-enrolled") assert(text.includes("Windows Hello n'est pas configuré sur cet ordinateur"), "rien ne dit que Windows Hello n'est pas configuré");
+    await (await b.$("//a[.//span[normalize-space()='Personnel']]")).click();
+    return "ignoré : la vraie invite de Windows attend un geste (le réglage, lui, est là)";
+  }
+  const says = (what) => writeFile(fakeHello, what);
+  const lock = async () => {
+    await invoke(b, "plugin:event|emit", { event: "system-lock", payload: "session" });
+    await waitText(b, "Le coffre se déchiffre ici");
+  };
+  const opened = () => b.waitUntil(async () => (await sidebarText(b)).includes("Personnel"), { timeout: 60_000, timeoutMsg: "le coffre ne s'est pas rouvert" });
+  assert(status.value === "ready", `le faux Windows Hello n'est pas là : ${JSON.stringify(status.value)}`);
+  const toggle = async () => {
+    const el = await b.$('button[role="switch"][aria-label="Déverrouiller avec Windows Hello"]');
+    await el.waitForClickable({ timeout: 10_000, timeoutMsg: "réglage « Windows Hello » introuvable" });
+    return el;
+  };
+
+  // Invite refermée : rien ne s'active. Puis activé.
+  await says("cancel");
+  await (await toggle()).click();
+  await b.pause(500);
+  assert((await (await toggle()).getAttribute("aria-checked")) === "false", "activé malgré l'invite refermée");
+  await says("ok");
+  await (await toggle()).click();
+  await waitText(b, "Windows Hello activé.");
+
+  // Verrouillé : pas d'invite d'elle-même ; refermée, on reste là ; réussie,
+  // le coffre s'ouvre sans mot de passe.
+  await lock();
+  await button(b, "Déverrouiller avec Windows Hello");
+  await b.pause(1000);
+  assert((await bodyText(b)).includes("Le coffre se déchiffre ici"), "le coffre s'est rouvert sans qu'on le demande");
+  await says("cancel");
+  await click(b, "Déverrouiller avec Windows Hello");
+  await button(b, "Déverrouiller avec Windows Hello");
+  await says("ok");
+  await click(b, "Déverrouiller avec Windows Hello");
+  await opened();
+
+  // Session Windows neuve : le mot de passe d'abord, qui suffit à rendre la
+  // main à Windows Hello.
+  await says("reboot");
+  await lock();
+  await waitText(b, "Mot de passe requis après un redémarrage");
+  await shot(b, "5-windows-hello-mot-de-passe");
+  await fillPasswords(b, PASSWORD);
+  await click(b, "Déverrouiller");
+  await opened();
+  await says("ok");
+  await lock();
+  await button(b, "Déverrouiller avec Windows Hello");
+  // Entrée suffit.
+  await b.waitUntil(async () => (await b.execute(() => document.activeElement?.textContent ?? "")).includes("Windows Hello"), { timeout: 3000, timeoutMsg: "le bouton de Windows Hello n'a pas le focus" });
+  await shot(b, "5-windows-hello");
+  await b.keys("Enter");
+  await opened();
+
+  // Windows Hello réinitialisé : oublié, et c'est dit.
+  await says("reset");
+  await lock();
+  await click(b, "Déverrouiller avec Windows Hello");
+  await waitText(b, "Windows Hello a été réinitialisé");
+  await fillPasswords(b, PASSWORD);
+  await click(b, "Déverrouiller");
+  await opened();
+  await openSettings(b, "Sécurité");
+  assert((await (await toggle()).getAttribute("aria-checked")) === "false", "resté activé après une réinitialisation");
+  await (await b.$("//a[.//span[normalize-space()='Personnel']]")).click();
 });
 
 scenario("sauvegardes : prises avant d'écrire, une copie s'ouvre à part", async (b) => {

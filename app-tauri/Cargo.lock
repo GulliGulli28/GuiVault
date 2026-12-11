@@ -1812,12 +1812,15 @@ name = "guivault-app"
 version = "0.7.0"
 dependencies = [
  "base64 0.22.1",
+ "guivault-crypto",
  "guivault-local",
+ "hkdf",
  "reqwest",
  "rsa",
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "signature",
  "ssh-key",
  "tauri",
@@ -1831,6 +1834,7 @@ dependencies = [
  "tauri-plugin-updater",
  "time",
  "tokio",
+ "windows",
  "windows-sys 0.61.2",
  "zeroize",
 ]

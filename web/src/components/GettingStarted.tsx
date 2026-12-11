@@ -6,7 +6,7 @@
  * (`localStorage`) : rien n'en part au serveur. */
 import { useEffect, useState } from "react";
 import { api, supports } from "../lib/api";
-import { localBiometricId, serverBiometricId, useBiometricState } from "../lib/biometric";
+import { bioText, localBiometricId, serverBiometricId, useBiometricOffer, useBiometricState } from "../lib/biometric";
 import { biometricBridge, coffreFileBridge } from "../lib/platform";
 import { navigate, type Route } from "../lib/route";
 import type { SessionState } from "../lib/session";
@@ -52,6 +52,7 @@ export function GettingStarted({ session, secrets, mobile }: { session: SessionS
   const [stored, setStored] = useState<Stored>(() => load(session));
   const [totp, setTotp] = useState<boolean | null>(null);
   const bio = useBiometricState(biometricBridge() ? (session.local ? localBiometricId(session.local.path) : serverBiometricId(session.user.id)) : null);
+  const bioOffer = useBiometricOffer();
   useEffect(() => {
     if (!session.offline && supports("totpStatus")) api.totpStatus().then((s) => setTotp(s.enabled)).catch(() => setTotp(null));
   }, [session]);
@@ -65,8 +66,8 @@ export function GettingStarted({ session, secrets, mobile }: { session: SessionS
   if (supports("totpStatus") && !session.offline) {
     steps.push({ id: "2fa", title: t("Activer la double authentification"), desc: t("Un code en plus du mot de passe maître."), detected: totp === true, action: { label: t("Activer"), route: { page: "settings", section: "securite" } } });
   }
-  if (biometricBridge() && bio !== undefined) {
-    steps.push({ id: "bio", title: t("Déverrouiller par biométrie"), desc: t("Empreinte ou visage, au lieu de taper le mot de passe."), detected: bio !== null, action: { label: t("Activer"), route: { page: "settings", section: "securite" } } });
+  if (bioOffer && bio !== undefined) {
+    steps.push({ id: "bio", title: bioText("unlock"), desc: bioText("hint"), detected: bio !== null, action: { label: t("Activer"), route: { page: "settings", section: "securite" } } });
   }
   if (session.local && coffreFileBridge()) {
     steps.push({ id: "export", title: t("Exporter le coffre"), desc: t("Désinstaller l'application l'effacerait."), detected: false, action: { label: t("Exporter"), route: { page: "settings", section: "compte" } } });

@@ -1,17 +1,19 @@
-/** Le déverrouillage biométrique de l'application Android (`platform.ts`,
- * `BiometricBridge`, `docs/ANDROID.md`).
+/** Le déverrouillage biométrique de l'application (`platform.ts`,
+ * `BiometricBridge`) : Android (`docs/ANDROID.md`) et Windows Hello
+ * (`docs/APP.md`). Le même code pour les deux ; seuls les mots changent
+ * (`bioText`).
  *
- * Ce qui est confié au Keystore : la user key et le compte enveloppé
+ * Ce qui est confié au système : la user key et le compte enveloppé
  * (`AccountBlobs`, déjà chiffré) — de quoi rouvrir sans mot de passe. Un
  * coffre local se rouvre ainsi même après avoir quitté l'application ; un
  * compte du serveur, tant que sa session (les jetons) est vivante. Le mot de
- * passe maître reste demandé après un redémarrage du téléphone et au bout
- * de 14 jours sans lui (`BiometricPlugin.kt`). */
+ * passe maître reste demandé après un redémarrage de l'appareil et au bout
+ * de 14 jours sans lui (`BiometricPlugin.kt`, `hello.rs`). */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { baseUrl } from "./api";
 import { fromBase64, toBase64, utf8 } from "./bytes";
 import type { LocalHost } from "./localHost";
-import { biometricBridge, type BiometricPasswordReason } from "./platform";
+import { biometricBridge } from "./platform";
 import { openLocalWithUserKey, resumeWithUserKey, type AccountBlobs, type LockedTarget, type SessionState } from "./session";
 import { t, translated } from "./i18n";
 
@@ -41,36 +43,82 @@ interface Sealed {
   blobs: AccountBlobs;
 }
 
+/** De quoi rouvrir cette session sans mot de passe (base64), à confier au
+ * système et à personne d'autre. */
+function sealable(state: SessionState): string | null {
+  if (!state.blobs) return null;
+  const sealed: Sealed = { v: 1, user_key: toBase64(state.account.userKey), blobs: state.blobs };
+  const bytes = utf8.encode(JSON.stringify(sealed));
+  const out = toBase64(bytes);
+  bytes.fill(0);
+  return out;
+}
+
 /** Après un déverrouillage par mot de passe : le délai avant de le
  * redemander repart. */
 export function touchBiometric(state: SessionState): void {
   const b = biometricBridge();
   const id = biometricId(state);
-  if (b && id) void b.touch(id).catch(() => {});
+  if (b && id) void b.touch(id, () => sealable(state)).catch(() => {});
 }
 
-export const PASSWORD_REASONS: Record<BiometricPasswordReason, string> = translated({
+const ANDROID = translated({
+  unlock: "Déverrouiller par biométrie",
+  hint: "Empreinte ou visage, au lieu de taper le mot de passe.",
+  local: "Le mot de passe reste demandé après un redémarrage, et tous les 14 jours",
+  server: "Tant que la session reste ouverte ; le mot de passe après un redémarrage",
+  on: "Biométrie activée.",
+  off: "Biométrie désactivée.",
+  failed: "Échec de la biométrie.",
   reboot: "Mot de passe requis après un redémarrage",
   age: "Mot de passe requis tous les 14 jours",
+  invalidated: "Les empreintes du téléphone ont changé : le mot de passe maître, puis réactivez la biométrie.",
+  none: "La biométrie n'est plus activée pour ce coffre.",
+  "not-enrolled": "Aucune empreinte ni visage enregistrés sur ce téléphone",
+  unavailable: "Ce téléphone n'a pas de biométrie forte",
 });
+
+const WINDOWS: Record<keyof typeof ANDROID, string> = translated({
+  unlock: "Déverrouiller avec Windows Hello",
+  hint: "Empreinte, visage ou code PIN de Windows, au lieu de taper le mot de passe.",
+  local: "Le mot de passe reste demandé après un redémarrage, et tous les 14 jours",
+  server: "Tant que l'application reste ouverte ; le mot de passe ensuite",
+  on: "Windows Hello activé.",
+  off: "Windows Hello désactivé.",
+  failed: "Échec de Windows Hello.",
+  reboot: "Mot de passe requis après un redémarrage",
+  age: "Mot de passe requis tous les 14 jours",
+  invalidated: "Windows Hello a été réinitialisé : le mot de passe maître, puis réactivez-le.",
+  none: "Windows Hello n'est plus activé pour ce coffre.",
+  "not-enrolled": "Windows Hello n'est pas configuré sur cet ordinateur",
+  unavailable: "Windows Hello n'est pas configuré sur cet ordinateur",
+});
+
+/** Les mots de la biométrie, selon le système. */
+export function bioText(key: keyof typeof ANDROID): string {
+  return (biometricBridge()?.system === "windows" ? WINDOWS : ANDROID)[key];
+}
 
 export type BiometricUnlock<T> = { kind: "ok"; value: T } | { kind: "cancel" } | { kind: "password"; message: string };
 
-const FAILURES: Record<string, string> = translated({
-  lockout: "Trop d'essais : utilisez le mot de passe maître.",
-  invalidated: "Les empreintes du téléphone ont changé : le mot de passe maître, puis réactivez la biométrie.",
-  none: "La biométrie n'est plus activée pour ce coffre.",
-  password: "Le mot de passe maître est requis.",
-});
+/** Ce qu'on dit d'une invite qui n'a rien ouvert. */
+function failureText(reason: string, message?: string): string {
+  switch (reason) {
+    case "lockout": return t("Trop d'essais : utilisez le mot de passe maître.");
+    case "invalidated": return bioText("invalidated");
+    case "none": return bioText("none");
+    case "password": return message === "reboot" || message === "age" ? bioText(message) : t("Le mot de passe maître est requis.");
+    default: return message ?? bioText("failed");
+  }
+}
 
 async function openSealed(id: string, subtitle?: string): Promise<BiometricUnlock<Sealed>> {
   const b = biometricBridge();
-  if (!b) return { kind: "password", message: FAILURES.none };
+  if (!b) return { kind: "password", message: failureText("none") };
   const r = await b.unlock(id, subtitle);
   if (!r.ok) {
     if (r.reason === "cancel") return { kind: "cancel" };
-    if (r.reason === "password") return { kind: "password", message: PASSWORD_REASONS[r.message as BiometricPasswordReason] ?? FAILURES.password };
-    return { kind: "password", message: FAILURES[r.reason] ?? r.message ?? t("Échec de la biométrie.") };
+    return { kind: "password", message: failureText(r.reason, r.message) };
   }
   const bytes = fromBase64(r.secret);
   try {
@@ -108,21 +156,35 @@ export function useBiometricState(id: string | null): { ready: boolean; password
     void Promise.all([b.status(), b.state(id)]).then(([status, s]) => {
       if (!alive) return;
       if (!s.enabled || status !== "ready") setState(null);
-      else setState(s.password ? { ready: false, password: PASSWORD_REASONS[s.password] } : { ready: true });
+      else setState(s.password ? { ready: false, password: bioText(s.password) } : { ready: true });
     }, () => { if (alive) setState(null); });
     return () => { alive = false; };
   }, [id]);
   return state;
 }
 
-/** L'invite s'ouvre d'elle-même dès que l'écran est visible — et de nouveau
- * en revenant dans l'application. */
+/** De quoi proposer la biométrie à qui ne l'a pas activée : sous Windows,
+ * seulement si Windows Hello est configuré (bien des ordinateurs n'en ont
+ * pas, et n'en auront pas). */
+export function useBiometricOffer(): boolean {
+  const b = biometricBridge();
+  const [offer, setOffer] = useState(b?.system === "android");
+  useEffect(() => {
+    if (b?.system === "windows") void b.status().then((s) => setOffer(s === "ready"), () => {});
+  }, [b]);
+  return offer;
+}
+
+/** Android : l'invite s'ouvre d'elle-même dès que l'écran est visible — et de
+ * nouveau en revenant dans l'application. Pas sous Windows : le coffre s'y
+ * verrouille aussi pendant qu'on travaille ailleurs, l'invite surgirait par-
+ * dessus ; et la caméra rouvrirait aussitôt ce qu'on vient de verrouiller. */
 export function useAutoPrompt(ready: boolean, run: () => void): void {
   const asked = useRef(false);
   const latest = useRef(run);
   latest.current = run;
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || biometricBridge()?.system === "windows") return;
     const go = () => {
       if (document.visibilityState === "hidden") {
         asked.current = false;
@@ -137,7 +199,7 @@ export function useAutoPrompt(ready: boolean, run: () => void): void {
   }, [ready]);
 }
 
-/** Le réglage, pour la session ouverte : `null` hors de l'app Android. */
+/** Le réglage, pour la session ouverte : `null` là où il n'y en a pas. */
 export function useBiometricSetting(session: SessionState): {
   status: "ready" | "not-enrolled" | "unavailable";
   enabled: boolean;
@@ -155,7 +217,7 @@ export function useBiometricSetting(session: SessionState): {
   }, [id]);
   useEffect(() => {
     read();
-    // Une empreinte ajoutée dans les réglages d'Android, entre-temps.
+    // Une empreinte ajoutée dans les réglages du système, entre-temps.
     const onVisible = () => { if (document.visibilityState === "visible") read(); };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
@@ -170,16 +232,14 @@ export function useBiometricSetting(session: SessionState): {
         setEnabled(false);
         return null;
       }
-      if (!session.blobs) return t("Reconnectez-vous avec le mot de passe maître pour l'activer.");
-      const sealed: Sealed = { v: 1, user_key: toBase64(session.account.userKey), blobs: session.blobs };
-      const bytes = utf8.encode(JSON.stringify(sealed));
-      const r = await b.enable(id, toBase64(bytes));
-      bytes.fill(0);
+      const secret = sealable(session);
+      if (!secret) return t("Reconnectez-vous avec le mot de passe maître pour l'activer.");
+      const r = await b.enable(id, secret);
       if (r.ok) {
         setEnabled(true);
         return null;
       }
-      return r.reason === "cancel" ? null : FAILURES[r.reason] ?? r.message ?? t("Échec de la biométrie.");
+      return r.reason === "cancel" ? null : failureText(r.reason, r.message);
     } finally {
       setBusy(false);
     }

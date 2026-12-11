@@ -127,7 +127,7 @@ jobs:
         working-directory: web
       - run: npm run build:app
         working-directory: web
-      - run: cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo build
+      - run: cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --lib && cargo build
         working-directory: app-tauri
       - name: Serveur GuiVault (inscription ouverte)
         run: |
