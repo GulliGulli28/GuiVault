@@ -81,6 +81,14 @@ pub async fn serve(
                 Ok(n) => tracing::info!(versions = n, "corbeille : versions expirées effacées"),
                 Err(e) => tracing::warn!(error = %e, "corbeille : effacement des versions expirées impossible"),
             }
+            // Ce qui vient d'expirer emporte ses droits (lecteurs, clés).
+            let forgotten = match pool.acquire().await {
+                Ok(mut conn) => db::forget_gone_rights(&mut conn, None).await,
+                Err(e) => Err(e),
+            };
+            if let Err(e) = forgotten {
+                tracing::warn!(error = %e, "droits des éléments disparus : effacement impossible");
+            }
             match routes::attachments::prune(&pool, days).await {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(pieces_jointes = n, "pièces jointes orphelines ou expirées effacées"),

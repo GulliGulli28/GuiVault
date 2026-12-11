@@ -337,6 +337,11 @@ export interface TrashedItem {
   deleted_at: string;
   deleted_by: string | null;
   expires_at: string;
+  /** À lecture restreinte : sa version s'ouvre avec la clé propre de
+   * l'élément (`item_key` : son enveloppe ; absente, on n'en est pas
+   * lecteur). */
+  restricted?: boolean;
+  item_key?: string;
 }
 
 export interface ItemsPage {

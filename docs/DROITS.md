@@ -75,8 +75,10 @@ un serveur compromis, ou la base volée, la contournerait (règle n°1).
 | Rotation de clé du vault | Les clés d'élément ne changent pas ; retirer un membre du vault re-chiffre les éléments restreints qu'il lisait. |
 | Invitations, rôles, groupes | Rien pour un nouveau membre (liste explicite). Un nouvel admin, un membre ajouté à un groupe lecteur attend sa clé : le client d'un admin la lui pose à l'ouverture du vault (`repairItemKeys`, empreinte vérifiée). Qui sort d'un groupe ou n'est plus admin perd son enveloppe (`prune_item_keys`) ; il a pu garder la clé : « Renouveler sa clé ». |
 | Accès d'urgence | Le propriétaire (qui lit tout) enveloppe la clé de chaque élément restreint pour ses contacts d'urgence (`wrap_emergency_item_key`, table `emergency_item_keys`), remise avec le vault une fois l'accès accordé. Son client le fait à chaque synchronisation (`repairEmergencyItemKeys`) ; une clé renouvelée efface l'enveloppe, refaite à sa prochaine connexion — d'ici là, l'élément reste fermé au contact. |
-| Déplacer, copier vers un autre vault | L'élément y arrive sous la clé de ce vault, sans restriction : ses lecteurs et ses règles ne suivent pas. |
-| Coffre local, transfert | Pas de membres, donc pas de règles : copier un vault vers un coffre local garde les éléments en clair pour soi, sans leurs règles (dit dans le dialogue). |
+| Déplacer, copier vers un autre vault | L'élément y arrive sous la clé de ce vault, sans restriction : ses lecteurs et ses règles ne suivent pas, et le vault de départ les oublie (avec ses versions précédentes, scellées sous sa clé propre) — ramené, c'est un élément ordinaire. |
+| Le dernier lecteur listé s'en va | Membre parti, groupe supprimé : l'élément reste restreint, lisible des admins et du propriétaire seuls (restreint = des lecteurs listés **ou** une clé à lui, `db::RESTRICTED_ITEMS`). Un admin lui choisit d'autres lecteurs, ou le rend à tous. |
+| Corbeille | Un élément restreint y garde ses lecteurs et ses clés, que la corbeille remet à ses lecteurs : il se relit et se restaure comme avant. Effacé pour de bon, ses droits partent avec lui (`db::forget_gone_rights`). |
+| Coffre local, transfert | Pas de membres, donc pas de règles : copier un vault vers un coffre local garde les éléments pour soi, sans leurs règles (dit dans le dialogue) : un élément restreint y est re-scellé sous la clé du vault, et un élément dont on n'est pas lecteur n'est pas copié (dit dans le bilan). |
 | `gv`, `gv recover` | Ouvrir un élément restreint avec son enveloppe ; `gv set` le re-scelle sous sa clé propre, et laisse le serveur juger des règles d'écriture ; `FORMATS.md` décrit l'enveloppe et la table. |
 | Extension | Le service worker n'a pas déchiffré l'élément : il reprend sa clé du cache, reposée à chaque chargement (`loadItemsCache` → `rememberItemKeys`), pour l'écriture demandée comme pour celles qu'elle entraîne (un compte et ce qui le reprend, une icône de site). Testé par `web/extension/src/vaultops.test.ts`. |
 | Guiterm | Ouvre un élément restreint avec son enveloppe et le re-scelle sous sa clé propre (`core/src/guivault/restricted.rs`) ; sans enveloppe, l'élément quitte le poste sans être supprimé en face. Une écriture refusée (`item_forbidden`) est dite, comme dans un vault en lecture seule, sans arrêter la synchronisation. Sa rotation laisse les éléments restreints tels quels et re-scelle les noms des groupes. |
@@ -101,6 +103,8 @@ un serveur compromis, ou la base volée, la contournerait (règle n°1).
    du vault laisse les éléments restreints tels quels, « Qui peut le lire »
    dans « Droits… », clés posées par les admins ; `gv` et `gv recover` les
    ouvrent. Tests `restricted_items_open_only_for_their_readers_and_follow_groups`,
+   `restricted_items_keep_their_key_when_their_last_reader_goes`,
+   `restricted_items_come_back_from_the_trash_and_forget_once_gone`,
    `restricted.test.ts`.
 4. **Accès d'urgence** — fait : migration `0020` (`emergency_item_keys`),
    `GET /emergency/item-keys/missing` et `POST /emergency/item-keys`

@@ -1104,16 +1104,20 @@ export async function deleteItem(vault: VaultView, id: string, opts: { moved?: b
     (m) => { delete m.items[id]; },
     (manifest) => api.deleteItem(vault.id, id, { moved: opts.moved, manifest }),
   );
+  // Parti ailleurs, il n'est plus restreint ici (le serveur l'oublie aussi) :
+  // ramené, il se scelle sous la clé du vault.
+  if (opts.moved) itemKeys.delete(`${vault.id}/${id}`);
 }
 
 // ─── Historique et corbeille ────────────────────────────────────────────────
 
 /** Déchiffre une version précédente (historique ou corbeille) — même clé et
  * même AAD que l'item : `decodeItem` s'y applique tel quel. */
-export function decodeVersion(vault: VaultView, v: { item_id: string; item_type: string; revision: number; ciphertext: string }, at: string): DecodedItem {
-  // La version d'un élément restreint s'ouvre avec sa clé, déjà connue.
-  const restricted = itemKeys.has(`${vault.id}/${v.item_id}`);
-  return decodeItem(vault, { id: v.item_id, vault_id: vault.id, item_type: v.item_type, revision: v.revision, ciphertext: v.ciphertext, deleted: false, created_at: at, updated_at: at, restricted }, true);
+export function decodeVersion(vault: VaultView, v: { item_id: string; item_type: string; revision: number; ciphertext: string; restricted?: boolean; item_key?: string }, at: string): DecodedItem {
+  // La version d'un élément restreint s'ouvre avec sa clé : déjà connue, ou
+  // donnée avec elle par la corbeille (l'élément n'est plus dans le vault).
+  const restricted = v.restricted || itemKeys.has(`${vault.id}/${v.item_id}`);
+  return decodeItem(vault, { id: v.item_id, vault_id: vault.id, item_type: v.item_type, revision: v.revision, ciphertext: v.ciphertext, deleted: false, created_at: at, updated_at: at, restricted, item_key: v.item_key }, true);
 }
 
 /** Restaure une version : la renvoyer telle quelle. `baseRevision` : la

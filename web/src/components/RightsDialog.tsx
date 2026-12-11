@@ -34,7 +34,10 @@ export function RightsDialog({ session, vault, item, itemName, rights, onClose, 
   const [members, setMembers] = useState<VaultMember[]>([]);
   const [rows, setRows] = useState<Row[]>(() => (rights.rules.get(item.id) ?? []).map((r) => ({ subject: subjectOf(r), canWrite: r.can_write })));
   const initialReaders = useMemo(() => new Set((rights.readers.get(item.id) ?? []).map(subjectOf)), [rights.readers, item.id]);
-  const [restricted, setRestricted] = useState(initialReaders.size > 0);
+  // Restreint sans lecteur listé : le dernier est parti, ne restent que les
+  // admins.
+  const initiallyRestricted = !!item.restricted || initialReaders.size > 0;
+  const [restricted, setRestricted] = useState(initiallyRestricted);
   const [readers, setReaders] = useState<Set<string>>(initialReaders);
   const [renew, setRenew] = useState(false);
   const [adding, setAdding] = useState("");
@@ -56,11 +59,11 @@ export function RightsDialog({ session, vault, item, itemName, rights, onClose, 
     return next;
   });
 
-  const readersChanged = restricted !== initialReaders.size > 0 || (restricted && (readers.size !== initialReaders.size || [...readers].some((r) => !initialReaders.has(r))));
+  const readersChanged = restricted !== initiallyRestricted || (restricted && (readers.size !== initialReaders.size || [...readers].some((r) => !initialReaders.has(r))));
   const willRead = restricted ? effectiveReaders([...readers].map(readerOf), members, rights.groups).size : members.length;
 
   const save = async () => {
-    if (restricted && !readers.size) return onError(t("Choisissez au moins un lecteur, ou rendez l'élément à tous."));
+    if ((readersChanged || renew) && restricted && !readers.size) return onError(t("Choisissez au moins un lecteur, ou rendez l'élément à tous."));
     setBusy(true);
     try {
       if (readersChanged || renew) await setItemReaders(session, vault, item, restricted ? [...readers].map(readerOf) : [], members, rights.groups);

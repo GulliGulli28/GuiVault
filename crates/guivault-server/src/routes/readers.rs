@@ -25,19 +25,23 @@ pub async fn list(
     Path(vault_id): Path<Uuid>,
 ) -> ApiResult<Json<Vec<ItemReaders>>> {
     db::vault_for_user(&state.db, user.id, vault_id).await?;
-    let rows: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
-        "SELECT item_id, user_id, group_id FROM item_readers WHERE vault_id = $1
-         ORDER BY item_id, group_id NULLS FIRST, user_id",
-    )
+    let rows: Vec<(Uuid, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(&format!(
+        "SELECT x.item_id, r.user_id, r.group_id FROM ({}) x
+         LEFT JOIN item_readers r ON r.vault_id = x.vault_id AND r.item_id = x.item_id
+         WHERE x.vault_id = $1
+         ORDER BY x.item_id, r.group_id NULLS FIRST, r.user_id",
+        db::RESTRICTED_ITEMS
+    ))
     .bind(vault_id)
     .fetch_all(&state.db)
     .await?;
     let mut by_item: BTreeMap<Uuid, Vec<ItemReader>> = BTreeMap::new();
     for (item_id, user_id, group_id) in rows {
-        by_item
-            .entry(item_id)
-            .or_default()
-            .push(ItemReader { user_id, group_id });
+        // Sans lecteur listé (le dernier est parti) : les admins seuls.
+        let readers = by_item.entry(item_id).or_default();
+        if user_id.is_some() || group_id.is_some() {
+            readers.push(ItemReader { user_id, group_id });
+        }
     }
     Ok(Json(
         by_item

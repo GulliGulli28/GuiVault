@@ -601,6 +601,9 @@ impl LocalVault {
                         deleted_at,
                         deleted_by: None,
                         expires_at: deleted_at + days,
+                        // Pas de membres, donc pas de lecture restreinte.
+                        restricted: false,
+                        item_key: None,
                     })
                 })
                 .collect();

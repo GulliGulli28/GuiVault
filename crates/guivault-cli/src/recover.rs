@@ -508,6 +508,8 @@ pub fn from_backup(file: &Path, email: &str, password: &str) -> Result<Recovered
                 restricted.insert((uuid_of(&row, "vault_id")?, uuid_of(&row, "item_id")?));
             }
             "item_keys" => {
+                // Une clé à lui : restreint, même sans lecteur listé.
+                restricted.insert((uuid_of(&row, "vault_id")?, uuid_of(&row, "item_id")?));
                 if user
                     .as_ref()
                     .is_some_and(|(id, _)| uuid_of(&row, "user_id").ok() == Some(*id))

@@ -238,6 +238,21 @@ pub async fn delete(
     .bind(rev)
     .execute(&mut *tx)
     .await?;
+    if q.moved {
+        // Ses droits ne le suivent pas, et ne l'attendent pas non plus. Ses
+        // versions précédentes, scellées sous sa clé propre, ne s'ouvriraient
+        // plus : elles partent avec elle.
+        sqlx::query(&format!(
+            "DELETE FROM item_versions v WHERE v.vault_id = $1 AND v.item_id = $2
+               AND EXISTS (SELECT 1 FROM ({}) x WHERE x.vault_id = $1 AND x.item_id = $2)",
+            db::RESTRICTED_ITEMS
+        ))
+        .bind(vault_id)
+        .bind(item_id)
+        .execute(&mut *tx)
+        .await?;
+        db::forget_gone_rights(&mut tx, Some(vault_id)).await?;
+    }
     Audit::new(if q.moved { "item.move_out" } else { "item.delete" })
         .actor(user.id)
         .vault(vault_id)

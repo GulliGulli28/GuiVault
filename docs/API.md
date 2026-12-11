@@ -177,7 +177,13 @@ membres ont.
 | `GET /vaults/{id}/item-keys/missing` | admin | `[{ item_id, user_id }]` : les lecteurs effectifs sans enveloppe (nouvel admin, nouveau membre d'un groupe lecteur) |
 | `POST /vaults/{id}/item-keys` | admin | `{ keys: [{ item_id, user_id, wrapped_key }] }` : seulement celles qui manquent (`400 unexpected_key`). Audit `item.keys_added` |
 
-Qui sort d'un groupe lecteur ou n'est plus admin perd son enveloppe. Les
+Qui sort d'un groupe lecteur ou n'est plus admin perd son enveloppe. Un
+élément dont le dernier lecteur listé s'en va (membre parti, groupe supprimé)
+**reste restreint**, lisible des admins seuls : `GET …/readers` le rend avec
+`readers` vide. À la corbeille, il garde ses lecteurs et ses clés
+(`TrashedItem.restricted`, `item_key`) et revient avec ; effacé pour de bon ou
+déplacé (`moved=true`), il perd ses droits, et ses versions précédentes s'il
+part. Les
 contacts d'urgence voient les éléments restreints sans enveloppe.
 
 ## Invitations

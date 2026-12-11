@@ -89,9 +89,13 @@ pub async fn trash(
     .bind(state.config.trash_days as i32)
     .fetch_all(&state.db)
     .await?;
+    // Comme un item vivant : restreint, il s'ouvre avec sa clé propre.
+    let mut restricted = db::restricted_items(&state.db, vault_id, user.id).await?;
     let mut items: Vec<TrashedItem> = rows
         .into_iter()
         .map(|r| TrashedItem {
+            restricted: restricted.contains_key(&r.item_id),
+            item_key: restricted.remove(&r.item_id).flatten(),
             item_id: r.item_id,
             item_type: r.item_type,
             revision: r.revision,
@@ -132,6 +136,7 @@ pub async fn purge(
         .bind(item_id)
         .execute(&mut *tx)
         .await?;
+    db::forget_gone_rights(&mut tx, Some(vault_id)).await?;
     Audit::new("item.purge")
         .actor(user.id)
         .vault(vault_id)
@@ -167,6 +172,7 @@ pub async fn empty_trash(
     .bind(vault_id)
     .execute(&mut *tx)
     .await?;
+    db::forget_gone_rights(&mut tx, Some(vault_id)).await?;
     Audit::new("trash.empty")
         .actor(user.id)
         .vault(vault_id)

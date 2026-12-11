@@ -335,10 +335,10 @@ pub async fn require_item_write(
     }
     // Un élément à lecture restreinte : seuls ses lecteurs (ceux qui ont sa
     // clé) peuvent le modifier.
-    let (locked,): (bool,) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM item_readers WHERE vault_id = $1 AND item_id = $2)
+    let (locked,): (bool,) = sqlx::query_as(&format!(
+        "SELECT EXISTS (SELECT 1 FROM ({RESTRICTED_ITEMS}) x WHERE x.vault_id = $1 AND x.item_id = $2)
             AND NOT EXISTS (SELECT 1 FROM item_keys WHERE vault_id = $1 AND item_id = $2 AND user_id = $3)",
-    )
+    ))
     .bind(vault_id)
     .bind(item_id)
     .bind(user_id)
@@ -391,6 +391,33 @@ pub async fn require_item_write(
     Ok(v)
 }
 
+/// Les éléments restreints : ceux qui ont des lecteurs listés **ou une clé à
+/// eux**. La liste seule ne suffit pas : elle se vide quand le seul lecteur
+/// quitte le vault ou que son groupe disparaît, et l'élément, lui, reste
+/// scellé sous sa clé — que les admins ont toujours. Le rendre à tous efface
+/// les deux (`routes::readers::put`).
+pub const RESTRICTED_ITEMS: &str = "
+    SELECT vault_id, item_id FROM item_readers UNION SELECT vault_id, item_id FROM item_keys";
+
+/// Les éléments restreints d'un vault, et l'enveloppe de leur clé pour
+/// `user_id` — `None` : il n'en est pas lecteur.
+pub async fn restricted_items<'e>(
+    db: impl PgExecutor<'e> + Copy,
+    vault_id: Uuid,
+    user_id: Uuid,
+) -> Result<std::collections::HashMap<Uuid, Option<Vec<u8>>>, AppError> {
+    let rows: Vec<(Uuid, Option<Vec<u8>>)> = sqlx::query_as(&format!(
+        "SELECT x.item_id, k.wrapped_key FROM ({RESTRICTED_ITEMS}) x
+         LEFT JOIN item_keys k ON k.vault_id = x.vault_id AND k.item_id = x.item_id AND k.user_id = $2
+         WHERE x.vault_id = $1"
+    ))
+    .bind(vault_id)
+    .bind(user_id)
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
 /// Marque les éléments restreints d'une liste et y pose l'enveloppe de leur
 /// clé pour `user_id` (`docs/DROITS.md`) ; les autres n'ont rien à ouvrir.
 pub async fn attach_item_keys<'e>(
@@ -399,37 +426,45 @@ pub async fn attach_item_keys<'e>(
     user_id: Uuid,
     items: &mut [guivault_protocol::Item],
 ) -> Result<(), AppError> {
-    let restricted: Vec<(Uuid,)> = sqlx::query_as("SELECT DISTINCT item_id FROM item_readers WHERE vault_id = $1")
-        .bind(vault_id)
-        .fetch_all(db)
-        .await?;
-    if restricted.is_empty() {
-        return Ok(());
-    }
-    let restricted: std::collections::HashSet<Uuid> = restricted.into_iter().map(|(i,)| i).collect();
-    let keys: Vec<(Uuid, Vec<u8>)> =
-        sqlx::query_as("SELECT item_id, wrapped_key FROM item_keys WHERE vault_id = $1 AND user_id = $2")
-            .bind(vault_id)
-            .bind(user_id)
-            .fetch_all(db)
-            .await?;
-    let mut keys: std::collections::HashMap<Uuid, Vec<u8>> = keys.into_iter().collect();
-    for it in items.iter_mut() {
-        if restricted.contains(&it.id) && !it.deleted {
+    let mut restricted = restricted_items(db, vault_id, user_id).await?;
+    for it in items.iter_mut().filter(|it| !it.deleted) {
+        if let Some(key) = restricted.remove(&it.id) {
             it.restricted = true;
-            it.item_key = keys.remove(&it.id);
+            it.item_key = key;
         }
     }
     Ok(())
 }
 
-/// Les lecteurs effectifs de chaque élément restreint vivant d'un vault :
-/// admins et propriétaire, membres listés, membres des groupes listés.
+/// Oublie les droits (règles, lecteurs, enveloppes) des éléments dont plus
+/// rien ne reste, ni vivant ni version précédente. Sans quoi un élément qui
+/// revient sous le même id — déplacé, puis ramené — serait dit restreint
+/// alors qu'il est sous la clé du vault : illisible pour tous. Dans la
+/// corbeille, il les garde : il revient avec. `vault_id` absent : partout.
+pub async fn forget_gone_rights(conn: &mut PgConnection, vault_id: Option<Uuid>) -> sqlx::Result<()> {
+    for table in ["item_rules", "item_readers", "item_keys", "emergency_item_keys"] {
+        sqlx::query(&format!(
+            "DELETE FROM {table} r WHERE ($1::uuid IS NULL OR r.vault_id = $1)
+               AND NOT EXISTS (SELECT 1 FROM items i
+                               WHERE i.vault_id = r.vault_id AND i.id = r.item_id AND i.deleted_at IS NULL)
+               AND NOT EXISTS (SELECT 1 FROM item_versions v
+                               WHERE v.vault_id = r.vault_id AND v.item_id = r.item_id)"
+        ))
+        .bind(vault_id)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Les lecteurs effectifs de chaque élément restreint d'un vault, corbeille
+/// comprise : admins et propriétaire, membres listés, membres des groupes
+/// listés. ([`RESTRICTED_ITEMS`], répété ici : une constante.)
 const EFFECTIVE_READERS: &str = "
     WITH restricted AS (
-        SELECT DISTINCT r.item_id FROM item_readers r
-        JOIN items i ON i.vault_id = r.vault_id AND i.id = r.item_id AND i.deleted_at IS NULL
-        WHERE r.vault_id = $1
+        SELECT item_id FROM item_readers WHERE vault_id = $1
+        UNION
+        SELECT item_id FROM item_keys WHERE vault_id = $1
     )
     SELECT x.item_id, m.user_id FROM restricted x
         JOIN vault_members m ON m.vault_id = $1 AND m.role IN ('admin', 'owner')
@@ -441,11 +476,12 @@ const EFFECTIVE_READERS: &str = "
         JOIN vault_group_members g ON g.vault_id = r.vault_id AND g.group_id = r.group_id
         WHERE r.vault_id = $1";
 
-/// Les lecteurs effectifs qui n'ont pas encore l'enveloppe de la clé de
-/// l'élément (nouvel admin, nouveau membre d'un groupe lecteur).
+/// Les lecteurs effectifs qui n'ont pas encore l'enveloppe de la clé d'un
+/// élément vivant (nouvel admin, nouveau membre d'un groupe lecteur).
 pub async fn missing_item_keys(conn: &mut PgConnection, vault_id: Uuid) -> Result<Vec<(Uuid, Uuid)>, AppError> {
     Ok(sqlx::query_as(&format!(
         "SELECT e.item_id, e.user_id FROM ({EFFECTIVE_READERS}) e
+         JOIN items i ON i.vault_id = $1 AND i.id = e.item_id AND i.deleted_at IS NULL
          WHERE NOT EXISTS (SELECT 1 FROM item_keys k WHERE k.vault_id = $1 AND k.item_id = e.item_id AND k.user_id = e.user_id)
          ORDER BY e.item_id, e.user_id"
     ))

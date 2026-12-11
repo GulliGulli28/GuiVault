@@ -679,7 +679,6 @@ const MISSING_EMERGENCY_ITEM_KEYS: &str = "
     JOIN emergency_grants g ON g.id = k.grant_id AND g.grantor_id = $1
     JOIN vault_members m ON m.vault_id = k.vault_id AND m.user_id = $1 AND m.role = 'owner'
     JOIN items i ON i.vault_id = k.vault_id AND i.deleted_at IS NULL
-        AND EXISTS (SELECT 1 FROM item_readers r WHERE r.vault_id = i.vault_id AND r.item_id = i.id)
     JOIN item_keys ik ON ik.vault_id = i.vault_id AND ik.item_id = i.id AND ik.user_id = $1
     WHERE NOT EXISTS (SELECT 1 FROM emergency_item_keys e
                       WHERE e.grant_id = k.grant_id AND e.vault_id = k.vault_id AND e.item_id = i.id)";

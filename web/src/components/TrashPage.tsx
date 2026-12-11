@@ -123,6 +123,8 @@ function Body({ ctx, vault }: { ctx: PageContext; vault: VaultView }) {
                 <p className="help-text">{t("Effacé pour de bon le")} {formatWhen(current.t.expires_at)}{t(". Restauré, il revient là où il était, sur chaque appareil synchronisé.")}</p>
                 {current.decoded.ok ? (
                   <ItemView payload={current.decoded.payload} index={index} />
+                ) : current.decoded.restricted ? (
+                  <p className="callout">{current.decoded.error}</p>
                 ) : (
                   <p className="callout callout-danger">{t("Cette version ne s'ouvre pas avec la clé actuelle du vault :")} {current.decoded.error}.</p>
                 )}

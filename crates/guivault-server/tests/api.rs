@@ -6821,6 +6821,266 @@ async fn restricted_items_open_only_for_their_readers_and_follow_groups() {
     assert!(readers.is_empty());
 }
 
+/// Alice (propriétaire), Bob (lecteur), Carol (éditrice) et un vault.
+async fn restricted_vault(server: &TestServer) -> (User, User, User, Uuid, gc::SymmetricKey) {
+    let alice = User::register(server, "alice@t.io", "pw-alice").await;
+    let bob = User::register(server, "bob@t.io", "pw-bob").await;
+    let carol = User::register(server, "carol@t.io", "pw-carol").await;
+    let (vault, key) = alice.create_vault("Infra").await;
+    add_member(&alice, &vault, &key, &bob, Role::Reader).await;
+    add_member(&alice, &vault, &key, &carol, Role::Writer).await;
+    (alice, bob, carol, vault.id, key)
+}
+
+/// Crée un élément et le restreint à `reader`, sous une clé neuve.
+async fn restricted_item(
+    alice: &User,
+    to: &[&User],
+    vid: Uuid,
+    key: &gc::SymmetricKey,
+    item: Uuid,
+    reader: ItemReader,
+) -> gc::SymmetricKey {
+    let (s, i) = (vid.to_string(), item.to_string());
+    let body = status!(
+        alice.put_item(vid, key, item, "note", "ldap", None).await,
+        StatusCode::CREATED
+    );
+    let base = serde_json::from_str::<Item>(&body).unwrap().revision;
+    let own = gc::SymmetricKey::random();
+    status!(
+        alice
+            .req(reqwest::Method::PUT, &format!("/vaults/{vid}/items/{item}/readers"))
+            .json(&PutItemReadersRequest {
+                readers: vec![reader],
+                ciphertext: gc::seal_item(&own, &s, &i, "note", b"ldap").unwrap(),
+                keys: to
+                    .iter()
+                    .map(|u| ItemKeyEnvelope {
+                        user_id: u.profile.id,
+                        wrapped_key: gc::wrap_item_key(&alice.account.keypair, &u.account.keypair.public, &s, &i, &own)
+                            .unwrap(),
+                    })
+                    .collect(),
+                versions: vec![],
+                base_revision: base,
+                manifest: None,
+            })
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::OK
+    );
+    own
+}
+
+async fn live_item(u: &User, vid: Uuid, item: Uuid) -> Item {
+    let page: ItemsPage = u.get(&format!("/vaults/{vid}/items")).await;
+    page.items.into_iter().find(|i| i.id == item).unwrap()
+}
+
+fn opens_with_own_key(u: &User, vid: Uuid, item: Uuid, wrapped: Option<&Vec<u8>>, ciphertext: &[u8]) {
+    let (s, i) = (vid.to_string(), item.to_string());
+    let k = gc::unwrap_item_key(&u.account, &s, &i, wrapped.expect("l'enveloppe de la clé"))
+        .unwrap()
+        .key;
+    assert_eq!(gc::open_item(&k, &s, &i, "note", ciphertext).unwrap(), b"ldap");
+}
+
+#[tokio::test]
+async fn restricted_items_keep_their_key_when_their_last_reader_goes() {
+    let Some(server) = TestServer::start(RegistrationMode::Open).await else {
+        return;
+    };
+    let (alice, bob, carol, vid, key) = restricted_vault(&server).await;
+    let (by_user, by_group) = (Uuid::new_v4(), Uuid::new_v4());
+    let bob_reads = ItemReader {
+        user_id: Some(bob.profile.id),
+        group_id: None,
+    };
+    restricted_item(&alice, &[&alice, &bob], vid, &key, by_user, bob_reads).await;
+    let gid = Uuid::new_v4();
+    status!(
+        alice
+            .req(reqwest::Method::PUT, &format!("/vaults/{vid}/groups/{gid}"))
+            .json(&PutVaultGroupRequest {
+                name_enc: group_name(&key, vid, gid, "Annuaire"),
+                members: vec![bob.profile.id],
+            })
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::OK
+    );
+    let group_reads = ItemReader {
+        user_id: None,
+        group_id: Some(gid),
+    };
+    restricted_item(&alice, &[&alice, &bob], vid, &key, by_group, group_reads).await;
+
+    // Le groupe disparaît, puis Bob part : plus aucun lecteur listé.
+    for path in [
+        format!("/vaults/{vid}/groups/{gid}"),
+        format!("/vaults/{vid}/members/{}", bob.profile.id),
+    ] {
+        status!(
+            alice.req(reqwest::Method::DELETE, &path).send().await.unwrap(),
+            StatusCode::NO_CONTENT
+        );
+    }
+    // Un changement de rôle fait le ménage des enveloppes.
+    status!(
+        alice
+            .req(
+                reqwest::Method::PATCH,
+                &format!("/vaults/{vid}/members/{}", carol.profile.id)
+            )
+            .json(&UpdateMemberRequest { role: Role::Writer })
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::NO_CONTENT
+    );
+
+    let readers: Vec<ItemReaders> = alice.get(&format!("/vaults/{vid}/readers")).await;
+    for item in [by_user, by_group] {
+        // Toujours restreint, ouvert de la propriétaire, fermé aux autres.
+        let it = live_item(&alice, vid, item).await;
+        assert!(it.restricted);
+        opens_with_own_key(&alice, vid, item, it.item_key.as_ref(), &it.ciphertext);
+        let it = live_item(&carol, vid, item).await;
+        assert!(it.restricted && it.item_key.is_none());
+        let body = status!(
+            carol
+                .put_item(vid, &key, item, "note", "écrasé", Some(it.revision))
+                .await,
+            StatusCode::FORBIDDEN
+        );
+        assert!(body.contains("item_forbidden"), "{body}");
+        assert!(readers.iter().any(|r| r.item_id == item && r.readers.is_empty()));
+    }
+}
+
+#[tokio::test]
+async fn restricted_items_come_back_from_the_trash_and_forget_once_gone() {
+    let Some(server) = TestServer::start(RegistrationMode::Open).await else {
+        return;
+    };
+    let (alice, bob, carol, vid, key) = restricted_vault(&server).await;
+    let bob_reads = || ItemReader {
+        user_id: Some(bob.profile.id),
+        group_id: None,
+    };
+    let delete = |path: String| alice.req(reqwest::Method::DELETE, &path).send();
+
+    // À la corbeille ; un ménage des enveloppes passe : la clé reste.
+    let item = Uuid::new_v4();
+    restricted_item(&alice, &[&alice, &bob], vid, &key, item, bob_reads()).await;
+    status!(
+        delete(format!("/vaults/{vid}/items/{item}")).await.unwrap(),
+        StatusCode::NO_CONTENT
+    );
+    status!(
+        alice
+            .req(
+                reqwest::Method::PATCH,
+                &format!("/vaults/{vid}/members/{}", carol.profile.id)
+            )
+            .json(&UpdateMemberRequest { role: Role::Writer })
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::NO_CONTENT
+    );
+    // La corbeille donne sa clé à ses lecteurs, et à eux seuls.
+    for u in [&alice, &bob] {
+        let t: Vec<TrashedItem> = u.get(&format!("/vaults/{vid}/trash")).await;
+        assert!(t[0].restricted);
+        opens_with_own_key(u, vid, item, t[0].item_key.as_ref(), &t[0].ciphertext);
+    }
+    let t: Vec<TrashedItem> = carol.get(&format!("/vaults/{vid}/trash")).await;
+    assert!(t[0].restricted && t[0].item_key.is_none());
+
+    // Restauré tel quel : restreint comme avant.
+    status!(
+        alice
+            .req(reqwest::Method::PUT, &format!("/vaults/{vid}/items/{item}"))
+            .json(&PutItemRequest {
+                item_type: "note".into(),
+                ciphertext: t[0].ciphertext.clone(),
+                base_revision: None,
+                manifest: None,
+            })
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::CREATED
+    );
+    for u in [&alice, &bob] {
+        let it = live_item(u, vid, item).await;
+        opens_with_own_key(u, vid, item, it.item_key.as_ref(), &it.ciphertext);
+    }
+
+    // Parti pour de bon — effacé de la corbeille, corbeille vidée, ou
+    // déplacé —, il revient comme un élément ordinaire.
+    for how in ["purge", "empty", "move"] {
+        let item = Uuid::new_v4();
+        restricted_item(&alice, &[&alice, &bob], vid, &key, item, bob_reads()).await;
+        if how == "move" {
+            // Avec une version précédente, scellée elle aussi sous sa clé.
+            let it = live_item(&alice, vid, item).await;
+            status!(
+                alice
+                    .req(reqwest::Method::PUT, &format!("/vaults/{vid}/items/{item}"))
+                    .json(&PutItemRequest {
+                        item_type: "note".into(),
+                        ciphertext: it.ciphertext,
+                        base_revision: Some(it.revision),
+                        manifest: None,
+                    })
+                    .send()
+                    .await
+                    .unwrap(),
+                StatusCode::OK
+            );
+        }
+        let moved = if how == "move" { "?moved=true" } else { "" };
+        status!(
+            delete(format!("/vaults/{vid}/items/{item}{moved}")).await.unwrap(),
+            StatusCode::NO_CONTENT
+        );
+        match how {
+            "purge" => {
+                status!(
+                    delete(format!("/vaults/{vid}/trash/{item}")).await.unwrap(),
+                    StatusCode::NO_CONTENT
+                );
+            }
+            "empty" => {
+                status!(
+                    delete(format!("/vaults/{vid}/trash")).await.unwrap(),
+                    StatusCode::NO_CONTENT
+                );
+            }
+            _ => {}
+        }
+        let t: Vec<TrashedItem> = alice.get(&format!("/vaults/{vid}/trash")).await;
+        assert!(t.iter().all(|t| t.item_id != item), "{how}");
+        status!(
+            alice.put_item(vid, &key, item, "note", "revenu", None).await,
+            StatusCode::CREATED
+        );
+        for u in [&alice, &bob, &carol] {
+            let it = live_item(u, vid, item).await;
+            assert!(!it.restricted, "{how}");
+            let (s, i) = (vid.to_string(), item.to_string());
+            assert_eq!(gc::open_item(&key, &s, &i, "note", &it.ciphertext).unwrap(), b"revenu");
+        }
+        let readers: Vec<ItemReaders> = alice.get(&format!("/vaults/{vid}/readers")).await;
+        assert!(readers.iter().all(|r| r.item_id != item), "{how}");
+    }
+}
+
 #[tokio::test]
 async fn emergency_access_opens_restricted_items_with_their_own_envelope() {
     let Some(server) = TestServer::start(RegistrationMode::Open).await else {

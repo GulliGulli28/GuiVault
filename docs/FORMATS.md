@@ -137,7 +137,8 @@ vault ; ses versions précédentes aussi. Le serveur le sert avec
 `restricted: true` et, à ses lecteurs, l'enveloppe de cette clé
 (`item_key`, `wrap_item_key`). Une sauvegarde du serveur garde les tables
 `item_readers` (qui le lit) et `item_keys` (`vault_id`, `item_id`,
-`user_id`, `wrapped_key`) ; `gv recover` y reprend l'enveloppe du compte.
+`user_id`, `wrapped_key`) ; un item est restreint s'il figure dans l'une
+**ou** l'autre. `gv recover` y reprend l'enveloppe du compte.
 
 ### Manifeste d'un vault
 

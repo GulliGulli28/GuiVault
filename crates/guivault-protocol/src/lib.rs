@@ -1184,6 +1184,12 @@ pub struct TrashedItem {
     pub deleted_by: Option<String>,
     /// Date à laquelle elle sera effacée pour de bon.
     pub expires_at: DateTime<Utc>,
+    /// À lecture restreinte (`Item::restricted`) : sa version s'ouvre avec
+    /// la clé propre de l'élément, dont voici l'enveloppe pour qui demande.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub restricted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "b64::option")]
+    pub item_key: Option<Vec<u8>>,
 }
 
 /// Un item chiffré. `item_type` est en clair (le client filtre sans

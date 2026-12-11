@@ -3,7 +3,9 @@
 import { describe, expect, it } from "vitest";
 import { randomBytes, toBase64, utf8 } from "./bytes";
 import * as c from "./crypto";
-import { decodeItem, effectiveReaders, rememberItemKeys, sealingKey, type VaultView } from "./session";
+import { setTransport } from "./api";
+import { memoryEnd } from "./memoryEnd.testing";
+import { decodeItem, decodeVersion, deleteItem, effectiveReaders, rememberItemKeys, sealingKey, type VaultView } from "./session";
 import type { Item, VaultMember } from "./types";
 
 describe("lecture restreinte", () => {
@@ -32,6 +34,31 @@ describe("lecture restreinte", () => {
     expect(() => sealingKey(vault, itemId)).toThrow();
     rememberItemKeys(vault.id, [{ id: itemId, revision: 4, updatedAt: "", ok: true, payload: payload as never }]);
     expect(sealingKey(vault, itemId)).toBe(vault.key);
+  });
+
+  it("de la corbeille : s'ouvre avec la clé qu'elle donne, sans l'avoir lu vivant", () => {
+    const id = "33333333-3333-4333-8333-333333333333";
+    const ciphertext = toBase64(c.sealItem(itemKey, vault.id, id, "note", utf8.encode(JSON.stringify({ kind: "note", note: { ...payload.note, id } }))));
+    const trashed = { item_id: id, item_type: "note", revision: 5, ciphertext, restricted: true };
+    const d = decodeVersion(vault, { ...trashed, item_key: toBase64(c.wrapItemKey(me.keypair, me.keypair.publicKey, vault.id, id, itemKey)) }, "");
+    expect(d.ok && d.payload.kind === "note" && d.payload.note.content).toBe("secret");
+    const closed = decodeVersion(vault, trashed, "");
+    expect(!closed.ok && closed.restricted).toBe(true);
+  });
+
+  it("déplacé ailleurs puis ramené : scellé sous la clé du vault", async () => {
+    const end = memoryEnd();
+    await end.end.createVault!({ id: vault.id, name_enc: "", wrapped_vault_key: "" });
+    await end.end.putItem!(vault.id, itemId, { item_type: "note", ciphertext: item().ciphertext });
+    setTransport({ ...end.end, manifest: async () => null } as never);
+    try {
+      decodeItem(vault, item(itemKey));
+      expect(sealingKey(vault, itemId)).toEqual(itemKey);
+      await deleteItem(vault, itemId, { moved: true });
+      expect(sealingKey(vault, itemId)).toBe(vault.key);
+    } finally {
+      setTransport(null);
+    }
   });
 
   it("lecteurs effectifs : admins, membres listés, membres des groupes", () => {
