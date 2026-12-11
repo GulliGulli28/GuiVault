@@ -252,6 +252,7 @@ function summary(r: VaultReport): string {
   const parts = [plural(r.items, "{0} élément{1}", "{0} éléments{1}", r.trashed ? t(" (dont {0} à la corbeille)", r.trashed) : ""), plural(r.versions, "{0} version précédente", "{0} versions précédentes")];
   if (r.attachments) parts.push(plural(r.attachments, "{0} pièce jointe", "{0} pièces jointes"));
   let s = parts.join(", ");
+  if (r.locked) s += plural(r.locked, " — {0} élément à lecture restreinte non copié : vous n'en êtes pas lecteur", " — {0} éléments à lecture restreinte non copiés : vous n'en êtes pas lecteur");
   if (r.skippedAttachments) s += plural(r.skippedAttachments, " — {0} pièce jointe d'éléments à la corbeille non copiée", " — {0} pièces jointes d'éléments à la corbeille non copiées");
   return s;
 }

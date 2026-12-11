@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Transport } from "./api";
 import { fromBase64, toBase64, utf8, uuid, randomBytes } from "./bytes";
 import * as c from "./crypto";
+import { manifestOf, openManifest, sealManifest } from "./manifest";
 import { batches, copyToCoffre, copyToNewCoffre, copyVaults, importPlan } from "./transfer";
 import { memoryHost, openNote, populated, sessionOf } from "./memoryEnd.testing";
 import type { Item, ItemVersion, TrashedItem } from "./types";
@@ -117,6 +118,50 @@ describe("copier des vaults", () => {
     expect(workThere.manifest).toEqual({ ciphertext: "bWFuaWZlc3Rl", revision: 7 });
     expect(new TextDecoder().decode(workThere.chunks.get("f1/1"))).toBe("def");
     expect(workThere.attachments.map((x) => [x.id, x.complete])).toEqual([["f1", true]]);
+  }, 60_000);
+
+  it("un élément à lecture restreinte arrive sous la clé du vault, ses versions aussi ; sans sa clé, il ne part pas", async () => {
+    const src = await populated("source");
+    const v = await src.add("Infra", "shared");
+    const [plain, mine, theirs, binned] = [uuid(), uuid(), uuid(), uuid()];
+    await src.put(v, plain, "libre");
+    // Chacun scellé sous sa clé propre, remise au compte sauf pour `theirs`.
+    const envelopes = new Map<string, string>();
+    for (const id of [mine, theirs, binned]) {
+      const own = randomBytes(32);
+      await src.put({ id: v.id, key: own }, id, "v1");
+      await src.put({ id: v.id, key: own }, id, "v2");
+      if (id !== theirs) envelopes.set(id, b64(c.wrapItemKey(src.account.keypair, src.account.keypair.publicKey, v.id, id, own)));
+    }
+    await src.mem.end.deleteItem!(v.id, binned);
+    const says = <T extends object>(x: T, id: string): T => (id === plain ? x : { ...x, restricted: true, item_key: envelopes.get(id) });
+    const source: Partial<Transport> = {
+      ...src.mem.end,
+      items: async (id, since) => {
+        const page = await src.mem.end.items!(id, since);
+        return { ...page, items: page.items.map((i) => (i.deleted ? i : says(i, i.id))) };
+      },
+      trash: async (id) => (await src.mem.end.trash!(id)).map((x) => says(x, x.item_id)),
+    };
+    const stored = src.mem.vaults.get(v.id)!;
+    const live = () => stored.items.filter((i) => !i.deleted).map((i) => ({ id: i.id, ciphertext: unb64(i.ciphertext) }));
+    stored.manifest = { ciphertext: b64(sealManifest(v.key, v.id, manifestOf(7, live()))), revision: 7 };
+
+    const dst = await populated("arrivée");
+    const dest = { api: dst.mem.end, account: dst.account };
+    const [report] = await copyVaults(source, dest, src.vaults.map((x) => ({ ...x, account: src.account })));
+    expect(report).toMatchObject({ items: 3, trashed: 1, locked: 1 });
+    expect(report.error).toBeUndefined();
+
+    const there = dst.mem.vaults.get(v.id)!;
+    expect(there.items.map((i) => i.id).sort()).toEqual([plain, mine, binned].sort());
+    expect(openNote(v.key, v.id, mine, there.items.find((i) => i.id === mine)!.ciphertext)).toBe("v2");
+    expect(there.versions.filter((x) => x.item_id === mine).map((x) => openNote(v.key, v.id, mine, x.ciphertext))).toEqual(["v1"]);
+    expect((await dst.mem.end.trash!(v.id)).map((x) => openNote(v.key, v.id, binned, x.ciphertext))).toEqual(["v2"]);
+    // Le manifeste décrit ce qui est arrivé, à la même révision.
+    const m = openManifest(v.key, v.id, unb64(there.manifest!.ciphertext));
+    expect(m).toEqual(manifestOf(7, there.items.filter((i) => !i.deleted).map((i) => ({ id: i.id, ciphertext: unb64(i.ciphertext) }))));
+    expect(there.manifest!.revision).toBe(7);
   }, 60_000);
 
   it("refuse un id de vault déjà pris par quelqu'un d'autre, sans arrêter les autres", async () => {

@@ -28,6 +28,8 @@
  " · {0} secrets": " · {0} secrets",
  " · à renouveler": " · to renew",
  " — expirée": " — expired",
+ " — {0} élément à lecture restreinte non copié : vous n'en êtes pas lecteur": " — {0} restricted item not copied: you are not one of its readers",
+ " — {0} éléments à lecture restreinte non copiés : vous n'en êtes pas lecteur": " — {0} restricted items not copied: you are not one of their readers",
  " — {0} pièce jointe d'éléments à la corbeille non copiée": " — {0} attachment of trashed items not copied",
  " — {0} pièces jointes d'éléments à la corbeille non copiées": " — {0} attachments of trashed items not copied",
  "#/send/…/": "#/send/…/",

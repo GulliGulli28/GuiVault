@@ -8,13 +8,18 @@
  * ré-enveloppée, ici, pour le compte d'arrivée — ni le serveur ni l'hôte du
  * coffre ne voient rien de plus que d'habitude. Les items arrivent par
  * `importItems` (dates comprises) ; un transfert coupé reprend en
- * n'envoyant que ce qui manque. La source n'est jamais modifiée. */
+ * n'envoyant que ce qui manque. La source n'est jamais modifiée.
+ *
+ * Une exception : un élément à lecture restreinte (`docs/DROITS.md`), scellé
+ * sous sa clé propre — que l'arrivée, sans ses lecteurs, n'a pas. Il y est
+ * re-scellé sous la clé du vault (`unrestrict`). */
 import { ApiError, serverConnection, type Transport } from "./api";
 import { fromBase64, toBase64 } from "./bytes";
 import * as c from "./crypto";
 import type { UnlockedAccount } from "./crypto";
 import { pinKdf, requireKdfNotDowngraded } from "./kdfPins";
 import { localAccount, localCreate, localOpen, localTransport, type LocalHost } from "./localHost";
+import { itemDigest, openManifest, sealManifest } from "./manifest";
 import { deviceName, KeyFileNeeded, type AccountBlobs, type SessionState, type VaultView } from "./session";
 import type { ImportedItem, Item, ItemVersion, LoginResponse, TrashedItem, VaultManifest } from "./types";
 import { t } from "./i18n";
@@ -44,6 +49,8 @@ export interface TransferVault {
   kind: VaultView["kind"];
   name: string;
   key: Uint8Array;
+  /** Le compte de départ : ouvre ses éléments à lecture restreinte. */
+  account?: UnlockedAccount;
 }
 
 /** Où arrivent les vaults. */
@@ -77,6 +84,8 @@ export interface VaultReport {
   /** Pièces jointes d'items à la corbeille : le serveur n'en accepte que
    * pour un item vivant. */
   skippedAttachments: number;
+  /** Éléments à lecture restreinte dont on n'est pas lecteur : pas copiés. */
+  locked: number;
   /** Le vault existait déjà à l'arrivée : on a complété. */
   resumed: boolean;
   error?: string;
@@ -137,7 +146,7 @@ export async function copyVaults(source: End, dest: Destination, vaults: Transfe
   const there = new Set((await method(dest.api, "sync")()).vaults.map((v) => v.id));
   const reports: VaultReport[] = [];
   for (const v of vaults) {
-    const report: VaultReport = { id: v.id, name: v.name, items: 0, versions: 0, trashed: 0, attachments: 0, skippedAttachments: 0, resumed: there.has(v.id) && v.id !== dest.born };
+    const report: VaultReport = { id: v.id, name: v.name, items: 0, versions: 0, trashed: 0, attachments: 0, skippedAttachments: 0, locked: 0, resumed: there.has(v.id) && v.id !== dest.born };
     try {
       await copyVault(source, dest, v, report, onProgress);
     } catch (e) {
@@ -171,8 +180,21 @@ async function copyVault(source: End, dest: Destination, v: TransferVault, repor
   const versions = await method(source, "vaultVersions")(v.id);
   const arrived = await method(to, "items")(v.id, 0);
   const present = new Set(arrived.items.map((i) => i.id));
-  const plan = importPlan(page.items, trash, versions, present);
-  const manifest: VaultManifest | undefined = page.manifest && !arrived.manifest ? page.manifest : undefined;
+  const opened = unrestrict(v, page.items, trash, importPlan(page.items, trash, versions, present));
+  const plan = opened.plan;
+  report.locked = opened.locked.size;
+  let manifest: VaultManifest | undefined = page.manifest && !arrived.manifest ? page.manifest : undefined;
+  if (manifest && opened.restricted.size) {
+    // Les empreintes de ce qui arrive vraiment, éléments re-scellés compris.
+    const m = openManifest(v.key, v.id, unb64(manifest.ciphertext));
+    const there = new Map([...arrived.items.filter((i) => !i.deleted), ...plan.filter((i) => !i.deleted_at)].map((i) => [i.id, i.ciphertext]));
+    for (const id of opened.restricted) {
+      const ciphertext = there.get(id);
+      if (ciphertext) m.items[id] = itemDigest(unb64(ciphertext));
+      else delete m.items[id];
+    }
+    manifest = { ciphertext: b64(sealManifest(v.key, v.id, m)), revision: manifest.revision };
+  }
 
   const lots = batches(plan);
   if (lots.length === 0 && manifest) lots.push([]);
@@ -188,10 +210,44 @@ async function copyVault(source: End, dest: Destination, v: TransferVault, repor
   }
 
   // Les pièces jointes : leur clé voyage dans l'item, les morceaux tels quels.
-  const live = new Set(page.items.filter((i) => !i.deleted).map((i) => i.id));
+  const live = new Set(page.items.filter((i) => !i.deleted && !opened.locked.has(i.id)).map((i) => i.id));
   const files = await copyAttachments(source, to, v.id, live, (done, total) => onProgress?.({ vault: report.name, step: "attachments", done, total }));
   report.attachments += files.copied;
   report.skippedAttachments += files.skipped;
+}
+
+/** Ce qui part, les éléments à lecture restreinte re-scellés sous la clé du
+ * vault, versions comprises : à l'arrivée, ni membres ni lecteurs. Ceux dont
+ * on n'a pas la clé ne partent pas (`locked`) — illisibles là-bas, ils
+ * passeraient pour copiés. `restricted` : tous ceux de la source. */
+function unrestrict(v: TransferVault, items: Item[], trash: TrashedItem[], plan: ImportedItem[]): { plan: ImportedItem[]; restricted: Set<string>; locked: Set<string> } {
+  const wrapped = new Map<string, string | undefined>();
+  for (const i of items) if (i.restricted) wrapped.set(i.id, i.item_key);
+  for (const i of trash) if (i.restricted) wrapped.set(i.item_id, i.item_key);
+  const keys = new Map<string, Uint8Array>();
+  for (const [id, key] of wrapped) {
+    if (!key || !v.account) continue;
+    try {
+      keys.set(id, c.unwrapItemKey(v.account, v.id, id, unb64(key)).key);
+    } catch {
+      // enveloppe illisible : comme sans enveloppe
+    }
+  }
+  const restricted = new Set(wrapped.keys());
+  const locked = new Set([...restricted].filter((id) => !keys.has(id)));
+  const out = plan.flatMap((it): ImportedItem[] => {
+    if (!restricted.has(it.id)) return [it];
+    const key = keys.get(it.id);
+    if (!key) return [];
+    const reseal = (type: string, ciphertext: string) => b64(c.sealItem(v.key, v.id, it.id, type, c.openItem(key, v.id, it.id, type, unb64(ciphertext))));
+    return [{
+      ...it,
+      ciphertext: it.ciphertext && reseal(it.item_type, it.ciphertext),
+      versions: it.versions.map((x) => ({ ...x, ciphertext: reseal(x.item_type, x.ciphertext) })),
+    }];
+  });
+  for (const k of keys.values()) k.fill(0);
+  return { plan: out, restricted, locked };
 }
 
 /** Copie les pièces jointes complètes de `source` qui manquent à `to` (ou
@@ -222,7 +278,7 @@ export async function copyAttachments(source: End, to: End, vaultId: string, liv
 }
 
 export function transferVaults(state: SessionState, ids: string[]): TransferVault[] {
-  return state.vaults.filter((v) => ids.includes(v.id)).map((v) => ({ id: v.id, kind: v.kind, name: v.name, key: v.key }));
+  return state.vaults.filter((v) => ids.includes(v.id)).map((v) => ({ id: v.id, kind: v.kind, name: v.name, key: v.key, account: state.account }));
 }
 
 /** Le mot de passe maître ouvre-t-il ces enveloppes ? Rend le compte, et la
