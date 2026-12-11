@@ -70,11 +70,12 @@ un accès du coffre dans `~/.aws/config` — puis `aws sso login`.
 
 Un **compte** (`account`) est un utilisateur et un mot de passe partagés :
 un identifiant (`login.accountId`) ou un hôte SSH ou RDP (`host.accountId`,
-un champ que Guiterm ne connaît pas) **du même vault** le reprend. L'élément
+que Guiterm garde et propose dans son formulaire d'hôte) **du même vault**
+le reprend. L'élément
 garde une **copie** de l'utilisateur et du mot de passe (`secrets.password`
 pour un hôte qui s'authentifie par mot de passe), et c'est la copie qui
 fait foi pour remplir ou se connecter : un client qui ignore les comptes
-(Guiterm, une ancienne extension, `gv`) lit l'élément comme avant.
+(une ancienne extension, `gv`) lit l'élément comme avant.
 L'interface web réécrit les copies quand elle enregistre le compte
 (`syncLinked` dans `web/src/lib/accounts.ts`), et un compte protégé
 (`reprompt`) protège ce qui le reprend. Compte supprimé ou déplacé : les

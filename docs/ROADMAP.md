@@ -280,10 +280,12 @@ paramètres ou formats anciens.
 - [x] **Lecture restreinte et accès d'urgence** : le client du
   propriétaire enveloppe les clés d'élément pour ses contacts d'urgence
   (`emergency_item_keys`, contexte `guivault/v2/emergency-item-key`).
-- [ ] **Comptes dans Guiterm** : passer `guivault-items` à une révision
-  qui connaît `account` (sinon un avertissement par compte à chaque
-  synchro), conserver `accountId` d'un hôte qu'il réécrit, proposer le
-  compte dans son formulaire d'hôte.
+- [x] **Comptes et droits dans Guiterm** : `guivault-items` qui connaît
+  `account`, `accountId` d'un hôte conservé et proposé dans son formulaire ;
+  éléments restreints ouverts et re-scellés sous leur clé propre, refus
+  d'écriture dits sans arrêter la synchro, rotation qui garde les éléments
+  restreints et les noms des groupes (`core/src/guivault/restricted.rs`,
+  test `restricted_hosts_follow_their_readers`).
 - [x] **Mobile** — relevé à 390 px, écran par écran : aucune page ne
   déborde (panneau unique, tiroir). Corrigé : `src/touch.css` (pointeur
   tactile : champs en 16 px, sans quoi Safari iOS zoome au focus ; boutons

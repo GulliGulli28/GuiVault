@@ -78,7 +78,8 @@ un serveur compromis, ou la base volée, la contournerait (règle n°1).
 | Déplacer, copier vers un autre vault | L'élément y arrive sous la clé de ce vault, sans restriction : ses lecteurs et ses règles ne suivent pas. |
 | Coffre local, transfert | Pas de membres, donc pas de règles : copier un vault vers un coffre local garde les éléments en clair pour soi, sans leurs règles (dit dans le dialogue). |
 | `gv`, `gv recover` | Ouvrir un élément restreint avec son enveloppe ; `gv set` le re-scelle sous sa clé propre, et laisse le serveur juger des règles d'écriture ; `FORMATS.md` décrit l'enveloppe et la table. |
-| Guiterm | N'ouvre pas un élément restreint (avertissement, ne le touche pas — sa synchronisation le saute déjà). Un hôte qu'on ne peut plus modifier : son écriture refusée doit rester une erreur dite, pas une boucle. À vérifier dans `sync.rs`. |
+| Extension | Le service worker n'a pas déchiffré l'élément : il reprend sa clé du cache, reposée à chaque chargement (`loadItemsCache` → `rememberItemKeys`), pour l'écriture demandée comme pour celles qu'elle entraîne (un compte et ce qui le reprend, une icône de site). Testé par `web/extension/src/vaultops.test.ts`. |
+| Guiterm | Ouvre un élément restreint avec son enveloppe et le re-scelle sous sa clé propre (`core/src/guivault/restricted.rs`) ; sans enveloppe, l'élément quitte le poste sans être supprimé en face. Une écriture refusée (`item_forbidden`) est dite, comme dans un vault en lecture seule, sans arrêter la synchronisation. Sa rotation laisse les éléments restreints tels quels et re-scelle les noms des groupes. |
 
 ## Étapes
 
