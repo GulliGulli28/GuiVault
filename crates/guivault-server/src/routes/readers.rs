@@ -100,11 +100,15 @@ pub async fn put(
             .ok_or_else(|| AppError::not_found("item"))?;
     validate::item(&current.item_type, &req.ciphertext, state.config.max_item_bytes)?;
     if current.revision != req.base_revision {
+        drop(tx);
+        let mut current = [Item::from(current)];
+        db::attach_item_keys(&state.db, vault_id, user.id, &mut current).await?;
+        let [current] = current;
         return Err(AppError::conflict(
             "revision_mismatch",
             "l'item a été modifié depuis votre dernière lecture",
         )
-        .with_extra(serde_json::json!({ "current": Item::from(current) })));
+        .with_extra(serde_json::json!({ "current": current })));
     }
     let manifest = db::next_manifest(
         &db::locked_manifest(&mut tx, vault_id).await?,

@@ -163,7 +163,12 @@ sous sa clé propre, enveloppée pour chacun de ses lecteurs effectifs (admins
 et propriétaire, membres listés, membres des groupes listés). Son chiffré est
 servi à tous (`Item.restricted: true`) ; seuls ses lecteurs reçoivent
 `Item.item_key`, l'enveloppe de sa clé. Seul un lecteur peut le modifier
-(`403 item_forbidden`).
+(`403 item_forbidden`). Les deux champs sont dans **tout** `Item` renvoyé,
+réponse à une écriture et `current` d'un `409` compris. Un serveur d'avant le
+2026-12-11 ne les mettait que dans les lectures : un client ne doit jamais
+déduire de leur absence, ailleurs que dans une lecture, qu'un élément n'est
+pas restreint — il le re-scellerait sous la clé du vault, que tous ses
+membres ont.
 
 | | Rôle | |
 |---|---|---|

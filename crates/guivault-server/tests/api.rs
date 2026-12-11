@@ -6597,6 +6597,7 @@ async fn restricted_items_open_only_for_their_readers_and_follow_groups() {
     );
     let versions: Vec<ItemVersion> = alice.get(&format!("/vaults/{vid}/items/{item}/versions")).await;
     assert_eq!(versions.len(), 1);
+    let versions = std::cell::RefCell::new(versions);
 
     let (s, i) = (vid.to_string(), item.to_string());
     let restrict =
@@ -6622,6 +6623,7 @@ async fn restricted_items_open_only_for_their_readers_and_follow_groups() {
                 .collect();
             let versions = if with_versions {
                 versions
+                    .borrow()
                     .iter()
                     .map(|v| ResealedVersion {
                         revision: v.revision,
@@ -6698,6 +6700,36 @@ async fn restricted_items_open_only_for_their_readers_and_follow_groups() {
     assert!(body.contains("item_forbidden"), "{body}");
     let old: Vec<ItemVersion> = carol.get(&format!("/vaults/{vid}/items/{item}/versions")).await;
     assert!(gc::open_item(&key, &s, &i, "note", &old[0].ciphertext).is_err());
+
+    // La réponse à une écriture et un refus pour conflit le disent aussi, avec
+    // la clé : qui écrit deux fois de suite, ou fusionne, re-scelle sous elle.
+    let base = current(&alice, vid, item).await.revision;
+    let says = |body: serde_json::Value| {
+        let it: Item = serde_json::from_value(body).unwrap();
+        assert!(it.restricted);
+        let k = gc::unwrap_item_key(&alice.account, &s, &i, it.item_key.as_ref().unwrap())
+            .unwrap()
+            .key;
+        assert_eq!(gc::open_item(&k, &s, &i, "note", &it.ciphertext).unwrap(), b"ldap v2");
+    };
+    let body = status!(
+        alice.put_item(vid, &k1, item, "note", "ldap v2", Some(base)).await,
+        StatusCode::OK
+    );
+    says(serde_json::from_str(&body).unwrap());
+    let body = status!(
+        alice.put_item(vid, &k1, item, "note", "perdu", Some(base)).await,
+        StatusCode::CONFLICT
+    );
+    says(serde_json::from_str::<serde_json::Value>(&body).unwrap()["current"].clone());
+    let body = status!(
+        send(restrict(vec![only(&bob)], Some(&k1), vec![&alice, &bob], true), base)
+            .await
+            .unwrap(),
+        StatusCode::CONFLICT
+    );
+    says(serde_json::from_str::<serde_json::Value>(&body).unwrap()["current"].clone());
+    versions.replace(alice.get(&format!("/vaults/{vid}/items/{item}/versions")).await);
 
     // Un groupe lecteur : ses membres reçoivent la clé ; un membre ajouté
     // ensuite l'attend, un admin la lui pose ; un membre sorti la perd.

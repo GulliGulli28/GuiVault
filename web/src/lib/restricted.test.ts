@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { randomBytes, toBase64, utf8 } from "./bytes";
 import * as c from "./crypto";
-import { decodeItem, effectiveReaders, rememberItemKey, sealingKey, type VaultView } from "./session";
+import { decodeItem, effectiveReaders, rememberItemKeys, sealingKey, type VaultView } from "./session";
 import type { Item, VaultMember } from "./types";
 
 describe("lecture restreinte", () => {
@@ -30,7 +30,7 @@ describe("lecture restreinte", () => {
     expect(d.ok).toBe(false);
     expect(!d.ok && d.restricted).toBe(true);
     expect(() => sealingKey(vault, itemId)).toThrow();
-    rememberItemKey(vault.id, itemId, null, false);
+    rememberItemKeys(vault.id, [{ id: itemId, revision: 4, updatedAt: "", ok: true, payload: payload as never }]);
     expect(sealingKey(vault, itemId)).toBe(vault.key);
   });
 

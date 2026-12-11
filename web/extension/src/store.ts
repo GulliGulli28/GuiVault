@@ -8,7 +8,7 @@
 import { setTokens } from "../../src/lib/api";
 import { deserializeSession, serializeSession, type StoredSession } from "../../src/lib/persist";
 import type { ManifestProblem } from "../../src/lib/manifest";
-import type { AccountBlobs, DecodedItem, PendingLogin, SessionState } from "../../src/lib/session";
+import { rememberItemKeys, type AccountBlobs, type DecodedItem, type PendingLogin, type SessionState } from "../../src/lib/session";
 import type { Payload, TokenPair, UserProfile } from "../../src/lib/types";
 
 export const LOCK_ALARM = "guivault-lock";
@@ -102,9 +102,15 @@ export async function saveTokens(tokens: TokenPair) {
   if (l) await chrome.storage.session.set({ locked: { ...l, tokens } });
 }
 
+/** Charger le cache repose les clés des éléments à lecture restreinte :
+ * toute écriture part d'un élément qu'il a donné — la sienne, mais aussi
+ * celles qu'elle entraîne (un compte et ce qui le reprend, une icône de
+ * site) — et sans sa clé, il serait re-scellé sous celle du vault. */
 export async function loadItemsCache(): Promise<ItemsCache> {
   const r = await chrome.storage.session.get("items");
-  return (r.items as ItemsCache | undefined) ?? {};
+  const cache = (r.items as ItemsCache | undefined) ?? {};
+  for (const [vaultId, v] of Object.entries(cache)) rememberItemKeys(vaultId, v.items);
+  return cache;
 }
 
 export async function saveItemsCache(cache: ItemsCache) {

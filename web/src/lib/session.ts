@@ -98,10 +98,33 @@ export type DecodedItem =
  * jamais être re-scellé sous la clé du vault, que tous ouvrent. */
 const itemKeys = new Map<string, Uint8Array | null>();
 
-/** Reposer la clé d'un élément lu ailleurs (le cache de l'extension). */
-export function rememberItemKey(vaultId: string, itemId: string, key: string | null | undefined, restricted: boolean) {
-  if (!restricted) itemKeys.delete(`${vaultId}/${itemId}`);
-  else itemKeys.set(`${vaultId}/${itemId}`, key ? unb64(key) : null);
+/** À quelle révision de l'élément on l'a appris : restreindre un élément,
+ * ou le rendre à tous, fait monter sa révision. */
+const keyRevisions = new Map<string, number>();
+
+function setItemKey(slot: string, key: Uint8Array | null | undefined, revision: number) {
+  keyRevisions.set(slot, revision);
+  if (key === undefined) itemKeys.delete(slot);
+  else itemKeys.set(slot, key);
+}
+
+/** Reposer les clés d'éléments déchiffrés ailleurs (le cache de
+ * l'extension : le service worker ne les a pas lus lui-même). Un cache en
+ * retard ne reprend pas la main sur une version lue ici. */
+export function rememberItemKeys(vaultId: string, items: readonly DecodedItem[]) {
+  for (const i of items) {
+    const slot = `${vaultId}/${i.id}`;
+    if (i.revision <= (keyRevisions.get(slot) ?? -1)) continue;
+    setItemKey(slot, !i.restricted ? undefined : i.ok && i.itemKey ? unb64(i.itemKey) : null, i.revision);
+  }
+}
+
+/** Ce qu'un élément écrit d'ici doit garder dans un cache (`DecodedItem`) :
+ * la réponse du serveur à une écriture ne suffit pas, un serveur d'avant n'y
+ * disait pas qu'un élément est restreint. */
+export function restrictionOf(vaultId: string, itemId: string): { restricted?: true; itemKey?: string } {
+  const k = itemKeys.get(`${vaultId}/${itemId}`);
+  return k ? { restricted: true, itemKey: b64(k) } : {};
 }
 
 /** La clé sous laquelle sceller cet élément. */
@@ -264,6 +287,7 @@ export function wipe(state: SessionState) {
   offlineItems = null;
   for (const k of itemKeys.values()) k?.fill(0);
   itemKeys.clear();
+  keyRevisions.clear();
 }
 
 /** Supprime le compte : la clé d'auth prouve le mot de passe maître (même
@@ -773,12 +797,12 @@ export function decodeItem(vault: VaultView, item: Item, cachedKey = false): Dec
         own = null;
       }
     }
-    itemKeys.set(slot, own);
+    if (!cachedKey) setItemKey(slot, own, item.revision);
     if (!own) return { ...base, ok: false, itemType: item.item_type, error: t("Élément à lecture restreinte : vous n'en êtes pas lecteur."), restricted: true };
     key = own;
     extra = { restricted: true, itemKey: b64(own) };
-  } else if (!item.deleted) {
-    itemKeys.delete(slot);
+  } else if (!item.deleted && !cachedKey) {
+    setItemKey(slot, undefined, item.revision);
   }
   try {
     const plain = c.openItem(key, vault.id, item.id, item.item_type, unb64(item.ciphertext));
@@ -1209,8 +1233,9 @@ export async function setItemReaders(state: SessionState, vault: VaultView, item
     user_id: m.user_id,
     wrapped_key: b64(c.wrapItemKey(state.account.keypair, publicKeyOf(m.email, m.public_key, m.fingerprint), vault.id, item.id, newKey)),
   }));
+  let written: Item;
   try {
-    await withManifest(
+    written = await withManifest(
       vault,
       (m) => { m.items[item.id] = itemDigest(ciphertext); },
       (manifest) => api.putItemReaders(vault.id, item.id, { readers, ciphertext: b64(ciphertext), keys, versions, base_revision: item.revision, manifest }),
@@ -1219,7 +1244,7 @@ export async function setItemReaders(state: SessionState, vault: VaultView, item
     if (e instanceof ApiError && e.code === "revision_mismatch") throw new RevisionConflict((e.extra.current as Item | null) ?? null);
     throw e;
   }
-  rememberItemKey(vault.id, item.id, readers.length ? b64(newKey) : null, readers.length > 0);
+  setItemKey(`${vault.id}/${item.id}`, readers.length ? newKey : undefined, written.revision);
 }
 
 /** Les lecteurs qui attendent encore la clé d'un élément (nouvel admin,

@@ -91,7 +91,10 @@ pub async fn put(
 
     let current_rev = current.as_ref().filter(|c| c.deleted_at.is_none()).map(|c| c.revision);
     if current_rev != req.base_revision {
-        let body = current.map(Item::from);
+        drop(tx);
+        // Avec sa clé s'il est restreint : le client fusionne dessus.
+        let mut body = current.map(Item::from);
+        db::attach_item_keys(&state.db, vault_id, user.id, body.as_mut_slice()).await?;
         return Err(AppError::conflict(
             "revision_mismatch",
             "l'item a été modifié depuis votre dernière lecture",
@@ -170,10 +173,12 @@ pub async fn put(
         )
         .await?;
 
-    Ok((
-        if created { StatusCode::CREATED } else { StatusCode::OK },
-        Json(row.into()),
-    ))
+    // Comme à la lecture : qui vient d'écrire ne doit pas croire que
+    // l'élément n'est pas restreint.
+    let mut item = [Item::from(row)];
+    db::attach_item_keys(&state.db, vault_id, user.id, &mut item).await?;
+    let [item] = item;
+    Ok((if created { StatusCode::CREATED } else { StatusCode::OK }, Json(item)))
 }
 
 #[derive(Deserialize)]

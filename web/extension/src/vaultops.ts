@@ -4,7 +4,7 @@
  * sans re-télécharger. */
 import { applyBackend } from "./backend";
 import { syncLinked } from "../../src/lib/accounts";
-import { deleteItem as deleteVaultItem, IntegrityError, loadItems, payloadEntity, putPayload, rememberItemKey, RevisionConflict, type DecodedItem, type SessionState, type VaultView } from "../../src/lib/session";
+import { deleteItem as deleteVaultItem, IntegrityError, loadItems, payloadEntity, putPayload, restrictionOf, RevisionConflict, type DecodedItem, type SessionState, type VaultView } from "../../src/lib/session";
 import type { Account, Login, Payload } from "../../src/lib/types";
 import { loadItemsCache, loadSession, loadSettings, saveItemsCache } from "./store";
 import { t } from "../../src/lib/i18n";
@@ -47,14 +47,11 @@ export async function savePayload(vaultId: string, payload: Payload, revision?: 
   const vault = state.vaults.find((v) => v.id === vaultId);
   if (!vault) throw new Error(t("Vault inconnu."));
   const id = payloadEntity(payload).id;
+  // Lit le cache : c'est lui qui repose la clé propre d'un élément restreint.
   await assertIntact(vault);
-  // Un élément à lecture restreinte se re-scelle sous sa clé, gardée dans
-  // le cache (le service worker ne l'a pas décodé lui-même).
-  const cached = (await loadItemsCache())[vaultId]?.items.find((i) => i.id === id);
-  if (cached) rememberItemKey(vaultId, id, cached.ok ? cached.itemKey : null, !!cached.restricted);
   try {
     const item = await putPayload(vault, payload, revision);
-    const decoded: DecodedItem = { id, revision: item.revision, updatedAt: item.updated_at, createdAt: item.created_at, ok: true, payload };
+    const decoded: DecodedItem = { id, revision: item.revision, updatedAt: item.updated_at, createdAt: item.created_at, ok: true, payload, ...restrictionOf(vaultId, id) };
     const cache = await loadItemsCache();
     const entry = cache[vaultId] ?? { revision: 0, items: [] };
     entry.items = [...entry.items.filter((i) => i.id !== id), decoded];
