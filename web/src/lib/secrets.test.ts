@@ -29,11 +29,15 @@ describe("générateur", () => {
 
   it("fait des phrases avec la liste EFF", () => {
     expect(EFF_LARGE_WORDLIST).toHaveLength(7776);
-    const p = generatePassphrase({ words: 5, separator: "-", capitalize: true, includeNumber: true });
-    const parts = p.split("-");
-    expect(parts).toHaveLength(5);
-    expect(parts.every((w) => /^[A-Z][a-z]+\d?$/.test(w))).toBe(true);
-    expect(parts.some((w) => /\d$/.test(w))).toBe(true);
+    // Pas de tiret pour séparer : quatre mots de la liste en ont un
+    // (« t-shirt », « yo-yo »…), et le test échouait une fois sur 400.
+    for (let i = 0; i < 2000; i++) {
+      const p = generatePassphrase({ words: 5, separator: ".", capitalize: true, includeNumber: true });
+      const parts = p.split(".");
+      expect(parts, p).toHaveLength(5);
+      expect(parts.every((w) => /^[A-Z][a-z]*(-[a-z]+)?\d?$/.test(w)), p).toBe(true);
+      expect(parts.some((w) => /\d$/.test(w)), p).toBe(true);
+    }
   });
 
   it("randomInt reste dans la borne", () => {
